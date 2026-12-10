@@ -7,6 +7,7 @@ import type {
   GoogleTokenRefreshResponse,
 } from './types.ts';
 import { TokenRefreshError } from './errors.ts';
+import { findAgyBinaryPath } from './agy-cli-usage.ts';
 
 export const GOOGLE_OAUTH_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 
@@ -70,36 +71,6 @@ function writeOAuthConfigFile(configPath: string, creds: OAuthClientCredentials)
   } catch {
     // Best-effort cache write; ignore read-only home errors
   }
-}
-
-function findAgyBinaryPath(explicitPath?: string): string | null {
-  if (explicitPath && fs.existsSync(explicitPath)) {
-    return explicitPath;
-  }
-  const envBin = process.env.AGY_BIN;
-  if (envBin && fs.existsSync(envBin)) {
-    return envBin;
-  }
-
-  const candidates: string[] = [];
-  const pathEnv = process.env.PATH || '';
-  for (const dir of pathEnv.split(path.delimiter)) {
-    if (dir) candidates.push(path.join(dir, 'agy'));
-  }
-  candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy'));
-  candidates.push('/usr/local/bin/agy');
-  candidates.push('/opt/homebrew/bin/agy');
-
-  for (const candidate of candidates) {
-    try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-        return candidate;
-      }
-    } catch {
-      // Continue searching
-    }
-  }
-  return null;
 }
 
 /**

@@ -4,6 +4,8 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import {
+  getDefaultCliTokenFilePath,
+  normalizeAntigravityPayload,
   syncFallbackFile,
   removeFallbackFile,
 } from '../../src/core/fallback.ts';
@@ -114,5 +116,55 @@ describe('Fallback File Synchronization', () => {
   it('removeFallbackFile does not throw when file does not exist', async () => {
     const nonexistent = path.join(tempDir, 'does-not-exist');
     await assert.doesNotReject(() => removeFallbackFile(nonexistent));
+  });
+
+  it('getDefaultCliTokenFilePath points to ~/.gemini/antigravity-cli/antigravity-oauth-token', () => {
+    const expected = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    assert.equal(getDefaultCliTokenFilePath(), expected);
+  });
+
+  it('normalizeAntigravityPayload converts empty or oauth auth_method to consumer', () => {
+    const withEmpty = normalizeAntigravityPayload({
+      token: samplePayload.token,
+      id_token_email: 'a@example.com',
+    });
+    assert.equal(withEmpty.auth_method, 'consumer');
+
+    const withOauth = normalizeAntigravityPayload({
+      token: samplePayload.token,
+      auth_method: 'oauth',
+      id_token_email: 'b@example.com',
+    });
+    assert.equal(withOauth.auth_method, 'consumer');
+
+    const withCustom = normalizeAntigravityPayload({
+      token: samplePayload.token,
+      auth_method: 'consumer',
+      id_token_email: 'c@example.com',
+    });
+    assert.equal(withCustom.auth_method, 'consumer');
+  });
+
+  it('syncFallbackFile normalizes auth_method and writes both targetPath and cliTokenPath with 0o600', async () => {
+    const cliPath = path.join(tempDir, 'antigravity-cli', 'antigravity-oauth-token');
+    const oauthPayload: AntigravityPayload = {
+      ...samplePayload,
+      auth_method: 'oauth',
+    };
+
+    await syncFallbackFile(oauthPayload, testFilePath, cliPath);
+
+    for (const p of [testFilePath, cliPath]) {
+      const parsed = JSON.parse(await fs.readFile(p, 'utf8')) as AntigravityPayload;
+      assert.equal(parsed.auth_method, 'consumer');
+      assert.equal(parsed.id_token_email, samplePayload.id_token_email);
+      const stat = await fs.stat(p);
+      assert.equal(stat.mode & 0o777, 0o600);
+    }
+
+    await removeFallbackFile(testFilePath, cliPath);
+
+    assert.equal(await fs.access(testFilePath).then(() => true).catch(() => false), false);
+    assert.equal(await fs.access(cliPath).then(() => true).catch(() => false), false);
   });
 });

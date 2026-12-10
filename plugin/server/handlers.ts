@@ -122,6 +122,8 @@ export function createPluginHandlers(deps?: PluginHandlersDeps) {
               isUsable: quota.isUsable,
               score: quota.overallScore,
               gemini: toBucketView(quota.geminiOverall),
+              gemini5h: toBucketView(quota.gemini5h),
+              geminiWeekly: toBucketView(quota.geminiWeekly),
               claude5h: toBucketView(quota.claude5h),
               claudeWeekly: toBucketView(quota.claudeWeekly),
               fetchedAt: quota.fetchedAt,

@@ -28,6 +28,8 @@ export const ProfileItemViewSchema = z.object({
   isUsable: z.boolean(),
   score: z.number(),
   gemini: QuotaBucketViewSchema.optional(),
+  gemini5h: QuotaBucketViewSchema.optional(),
+  geminiWeekly: QuotaBucketViewSchema.optional(),
   claude5h: QuotaBucketViewSchema.optional(),
   claudeWeekly: QuotaBucketViewSchema.optional(),
   spendLimit: QuotaBucketViewSchema.optional(),

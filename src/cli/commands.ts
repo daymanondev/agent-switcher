@@ -3,6 +3,7 @@ import { CloudCodeClient } from '../core/client.ts';
 import { CodexService } from '../core/codex.ts';
 import { rankProfiles } from '../core/scorer.ts';
 import type { ProfileWithQuota } from '../core/types.ts';
+import type { IAgyUsageRunner } from '../core/agy-cli-usage.ts';
 import {
   formatActiveStatus,
   formatCodexActiveStatus,
@@ -38,6 +39,7 @@ export interface CliDependencies {
   profileService?: ProfileService;
   codexService?: CodexService;
   client?: CloudCodeClient;
+  usageRunner?: IAgyUsageRunner;
   io?: CliIo;
   picker?: (entries: ProfileListEntry[]) => Promise<PickerResult>;
 }
@@ -72,7 +74,7 @@ export function parseCliArgs(argv: string[]): ParsedCliArgs {
 
 async function loadListEntries(
   service: ProfileService,
-  options: { fetchQuota: boolean; client?: CloudCodeClient }
+  options: { fetchQuota: boolean; client?: CloudCodeClient; usageRunner?: IAgyUsageRunner }
 ): Promise<ProfileListEntry[]> {
   const summaries = await service.listProfiles();
   if (!options.fetchQuota) {
@@ -81,7 +83,11 @@ async function loadListEntries(
 
   const fetchOne = async (summary: (typeof summaries)[number]): Promise<ProfileListEntry> => {
     try {
-      const quota = await service.getProfileQuota(summary.alias, options.client);
+      const quota = await service.getProfileQuota(
+        summary.alias,
+        options.client,
+        options.usageRunner ? { usageRunner: options.usageRunner } : undefined
+      );
       return {
         ...summary,
         tier: quota.tierDisplayName,
@@ -132,12 +138,14 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
 
   const service = deps?.profileService ?? new ProfileService();
   const client = deps?.client;
+  const usageRunner = deps?.usageRunner;
 
   try {
     if (!parsed.command) {
       const entries = await loadListEntries(service, {
         fetchQuota: !parsed.flags.noQuota,
         client,
+        usageRunner,
       });
       if (entries.length === 0) {
         io.stdout(formatProfileTable(entries));
@@ -150,7 +158,7 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
         return 0;
       }
       if (choice.action === 'best') {
-        return runBestCommand(service, client, false, io);
+        return runBestCommand(service, client, usageRunner, false, io);
       }
       await service.useProfile(choice.alias);
       io.stdout(`Switched active profile to '${choice.alias}'\n`);
@@ -193,6 +201,7 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
         const entries = await loadListEntries(service, {
           fetchQuota: !parsed.flags.noQuota,
           client,
+          usageRunner,
         });
         if (parsed.flags.json) {
           io.stdout(`${JSON.stringify(entries, null, 2)}\n`);
@@ -215,7 +224,7 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
       }
 
       case 'best':
-        return runBestCommand(service, client, parsed.flags.dryRun, io);
+        return runBestCommand(service, client, usageRunner, parsed.flags.dryRun, io);
 
       case 'rm':
       case 'remove': {
@@ -243,7 +252,13 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
         const activeSummary = profiles.find((p) => p.isActive);
         let quota;
         if (activeSummary && !parsed.flags.noQuota) {
-          quota = await service.getProfileQuota(activeSummary.alias, client).catch(() => undefined);
+          quota = await service
+            .getProfileQuota(
+              activeSummary.alias,
+              client,
+              usageRunner ? { usageRunner } : undefined
+            )
+            .catch(() => undefined);
         }
         if (parsed.flags.json) {
           io.stdout(
@@ -268,10 +283,11 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
 async function runBestCommand(
   service: ProfileService,
   client: CloudCodeClient | undefined,
+  usageRunner: IAgyUsageRunner | undefined,
   dryRun: boolean,
   io: CliIo
 ): Promise<number> {
-  const entries = await loadListEntries(service, { fetchQuota: true, client });
+  const entries = await loadListEntries(service, { fetchQuota: true, client, usageRunner });
   if (entries.length === 0) {
     io.stderr('Error: No profiles configured\n');
     return 1;

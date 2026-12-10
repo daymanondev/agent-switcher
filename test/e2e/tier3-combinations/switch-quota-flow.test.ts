@@ -15,6 +15,7 @@ describe('Tier 3: Cross-Feature: Profile Switch & Quota Query Flow', () => {
 
   const rawPro = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadPro)).toString('base64')}`;
   const rawStandard = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadStandard)).toString('base64')}`;
+  const rawStandardNormalized = `go-keyring-base64:${Buffer.from(JSON.stringify({ ...payloadStandard, auth_method: 'consumer' })).toString('base64')}`;
 
   beforeEach(async () => {
     ctx = await createTestContext();
@@ -129,7 +130,7 @@ describe('Tier 3: Cross-Feature: Profile Switch & Quota Query Flow', () => {
 
   it('5. failed quota query does not revert keychain profile switch', async () => {
     await ctx.cli.run(['use', 'standard']);
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawStandard);
+    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawStandardNormalized);
 
     // Simulate quota query failure (500)
     ctx.server.setError('retrieveUserQuotaSummary', 500);
@@ -141,7 +142,8 @@ describe('Tier 3: Cross-Feature: Profile Switch & Quota Query Flow', () => {
     assert.equal(quotaRes.status, 500);
 
     // Keychain and fallback must remain unchanged at "standard"
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawStandard);
+    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawStandardNormalized);
     assert.equal(ctx.fs.readFallback().id_token_email, 'standard@startup.io');
+    assert.equal(ctx.fs.readFallback().auth_method, 'consumer');
   });
 });

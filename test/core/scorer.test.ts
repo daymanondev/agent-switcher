@@ -369,5 +369,83 @@ describe('Best Scorer & Ranking Engine (Unit Tests)', () => {
     const parsedActive = parseKeyringPayload(activeSecret);
     assert.equal(parsedActive.token.refresh_token, '1//refresh-b');
   });
+
+  it('10. scores and ranks profiles using gemini5h/geminiWeekly when present while preserving claude5h/claudeWeekly', () => {
+    const geminiPro: ProfileWithQuota = {
+      alias: 'gemini-pro',
+      isActive: false,
+      quota: createDummyQuota({
+        claude5h: undefined,
+        claudeWeekly: undefined,
+        gemini5h: {
+          bucketId: 'gemini-5h',
+          displayName: 'Gemini (5h)',
+          window: '5h',
+          remainingFraction: 0.8,
+          percentage: 80,
+          resetTime: '2026-12-10T18:00:00Z',
+          disabled: false,
+        },
+        geminiWeekly: {
+          bucketId: 'gemini-weekly',
+          displayName: 'Gemini (Weekly)',
+          window: 'weekly',
+          remainingFraction: 0.6,
+          percentage: 60,
+          resetTime: '2026-12-17T00:00:00Z',
+          disabled: false,
+        },
+        geminiOverall: {
+          bucketId: 'gemini-overall',
+          displayName: 'Gemini Overall',
+          remainingFraction: 0.6,
+          percentage: 60,
+          disabled: false,
+        },
+        isPaidTier: true,
+      }),
+    };
+
+    // 60*0.8 + 40*0.6 + 5 = 48 + 24 + 5 = 77.0
+    assert.equal(calculateProfileScore(geminiPro.quota), 77.0);
+    assert.equal(getLowestBucketResetTime(geminiPro.quota), '2026-12-17T00:00:00Z');
+
+    const geminiDepleted: ProfileWithQuota = {
+      alias: 'gemini-depleted',
+      isActive: true,
+      quota: createDummyQuota({
+        claude5h: undefined,
+        claudeWeekly: undefined,
+        gemini5h: {
+          bucketId: 'gemini-5h',
+          displayName: 'Gemini (5h)',
+          window: '5h',
+          remainingFraction: 0.9,
+          percentage: 90,
+          resetTime: '2026-12-10T16:00:00Z',
+          disabled: false,
+        },
+        geminiWeekly: {
+          bucketId: 'gemini-weekly',
+          displayName: 'Gemini (Weekly)',
+          window: 'weekly',
+          remainingFraction: 0.02,
+          percentage: 2,
+          resetTime: '2026-12-12T00:00:00Z',
+          disabled: false,
+        },
+        isPaidTier: true,
+      }),
+    };
+
+    // 60*0.9 + 40*0.02 + 5 = 59.8 -> * 0.10 = 5.98
+    assert.equal(calculateProfileScore(geminiDepleted.quota), 5.98);
+    assert.equal(findBestProfile([geminiDepleted, geminiPro])?.alias, 'gemini-pro');
+
+    const ranked = rankProfiles([geminiDepleted, geminiPro]);
+    assert.equal(ranked[0].alias, 'gemini-pro');
+    assert.equal(ranked[0].claude5hPct, 80);
+    assert.equal(ranked[0].claudeWeeklyPct, 60);
+  });
 });
 

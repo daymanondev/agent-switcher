@@ -29,10 +29,30 @@ export function calculateProfileScore(quota?: UnifiedQuotaSummary): number {
     return 0.0;
   }
 
+  const tBonus = quota.isPaidTier ? PAID_TIER_BONUS : 0.0;
+
+  if (quota.gemini5h || quota.geminiWeekly) {
+    const f5h = quota.gemini5h?.disabled ? 0.0 : (quota.gemini5h?.remainingFraction ?? 0.0);
+    const fWeek = quota.geminiWeekly?.disabled ? 0.0 : (quota.geminiWeekly?.remainingFraction ?? 0.0);
+
+    let score =
+      quota.gemini5h && quota.geminiWeekly
+        ? 60.0 * f5h + 40.0 * fWeek + tBonus
+        : 100.0 * Math.max(f5h, fWeek) + tBonus;
+
+    if (
+      (quota.gemini5h && f5h < BOTTLENECK_THRESHOLD) ||
+      (quota.geminiWeekly && fWeek < BOTTLENECK_THRESHOLD)
+    ) {
+      score *= BOTTLENECK_PENALTY;
+    }
+
+    return Math.round(score * 100) / 100;
+  }
+
   const f5h = quota.claude5h?.remainingFraction ?? 0.0;
   const fWeek = quota.claudeWeekly?.remainingFraction ?? 0.0;
   const fGemini = quota.geminiOverall?.remainingFraction ?? 0.0;
-  const tBonus = quota.isPaidTier ? PAID_TIER_BONUS : 0.0;
 
   let score = WEIGHT_5H * f5h + WEIGHT_WEEKLY * fWeek + WEIGHT_GEMINI * fGemini + tBonus;
 
@@ -50,16 +70,19 @@ export function calculateProfileScore(quota?: UnifiedQuotaSummary): number {
 export function getLowestBucketResetTime(quota?: UnifiedQuotaSummary): string | undefined {
   if (!quota) return undefined;
 
-  const f5h = quota.claude5h?.remainingFraction ?? 1.0;
-  const fWeek = quota.claudeWeekly?.remainingFraction ?? 1.0;
+  const bucket5h = quota.gemini5h ?? quota.claude5h;
+  const bucketWeekly = quota.geminiWeekly ?? quota.claudeWeekly;
+
+  const f5h = bucket5h?.remainingFraction ?? 1.0;
+  const fWeek = bucketWeekly?.remainingFraction ?? 1.0;
 
   // 5h bucket is primary constraint; if it is <= weekly, its resetTime is the bottleneck
-  if (f5h <= fWeek && quota.claude5h?.resetTime) {
-    return quota.claude5h.resetTime;
+  if (f5h <= fWeek && bucket5h?.resetTime) {
+    return bucket5h.resetTime;
   }
 
-  if (quota.claudeWeekly?.resetTime) {
-    return quota.claudeWeekly.resetTime;
+  if (bucketWeekly?.resetTime) {
+    return bucketWeekly.resetTime;
   }
 
   return quota.geminiOverall?.resetTime;
@@ -128,8 +151,10 @@ export function rankProfiles(profiles: ProfileWithQuota[]): ProfileScoreEntry[] 
 
   return sorted.map((p) => {
     const score = calculateProfileScore(p.quota);
-    const claude5hPct = p.quota?.claude5h?.percentage ?? 0;
-    const claudeWeeklyPct = p.quota?.claudeWeekly?.percentage ?? 0;
+    const b5h = p.quota?.gemini5h ?? p.quota?.claude5h;
+    const bWeek = p.quota?.geminiWeekly ?? p.quota?.claudeWeekly;
+    const claude5hPct = b5h?.percentage ?? 0;
+    const claudeWeeklyPct = bWeek?.percentage ?? 0;
     const geminiPct = p.quota?.geminiOverall?.percentage ?? 0;
     const isPaidTier = Boolean(p.quota?.isPaidTier);
     const lowestResetTime = getLowestBucketResetTime(p.quota);

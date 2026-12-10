@@ -15,6 +15,8 @@ import {
 import {
   DEFAULT_FALLBACK_FILE_PATH,
   getDefaultFallbackFilePath,
+  getDefaultCliTokenFilePath,
+  normalizeAntigravityPayload,
   syncFallbackFile,
 } from './fallback.ts';
 import {
@@ -22,9 +24,10 @@ import {
   getTokenExpiresInSeconds,
   ensureFreshPayload,
 } from './token.ts';
-import { CloudCodeClient } from './client.ts';
-import { normalizeQuotaData } from './quota.ts';
+import { CloudCodeClient, DEFAULT_CLOUDCODE_BASE_URL } from './client.ts';
+import { normalizeQuotaData, normalizeCLIUsageData } from './quota.ts';
 import { findBestProfile } from './scorer.ts';
+import { LocalAgyCLIUsageRunner, type IAgyUsageRunner } from './agy-cli-usage.ts';
 
 
 export const KEYCHAIN_SERVICE = 'gemini';
@@ -34,15 +37,28 @@ export const PROFILE_ACCOUNT_PREFIX = 'antigravity-profile:';
 export interface ProfileServiceOptions {
   keychain?: IKeychainService;
   fallbackPath?: string;
+  cliTokenPath?: string;
+  usageRunner?: IAgyUsageRunner;
 }
 
 export class ProfileService {
   private readonly keychain: IKeychainService;
   private readonly fallbackPath: string;
+  private readonly cliTokenPath?: string;
+  private readonly usageRunner?: IAgyUsageRunner;
 
   constructor(options?: ProfileServiceOptions) {
     this.keychain = options?.keychain ?? new MacKeychainService();
     this.fallbackPath = options?.fallbackPath ?? getDefaultFallbackFilePath() ?? DEFAULT_FALLBACK_FILE_PATH;
+    if (options?.cliTokenPath !== undefined) {
+      this.cliTokenPath = options.cliTokenPath;
+    } else if (options?.fallbackPath !== undefined) {
+      // Preserve test isolation when an explicit fallbackPath is given without cliTokenPath
+      this.cliTokenPath = undefined;
+    } else {
+      this.cliTokenPath = getDefaultCliTokenFilePath();
+    }
+    this.usageRunner = options?.usageRunner;
   }
 
   /**
@@ -238,7 +254,7 @@ export class ProfileService {
       throw new ProfileNotFoundError(cleanAlias);
     }
 
-    const payload = parseKeyringPayload(secret);
+    const payload = normalizeAntigravityPayload(parseKeyringPayload(secret));
 
     // Atomically update primary Keychain slot
     await this.keychain.addGenericPassword(
@@ -248,8 +264,8 @@ export class ProfileService {
       true
     );
 
-    // Synchronize fallback file atomically with mode 0o600
-    await syncFallbackFile(payload, this.fallbackPath);
+    // Synchronize fallback file(s) atomically with mode 0o600
+    await syncFallbackFile(payload, this.fallbackPath, this.cliTokenPath);
 
     return {
       alias: cleanAlias,
@@ -272,9 +288,14 @@ export class ProfileService {
 
   /**
    * Fetches and normalizes quota data for a specific profile alias.
-   * Proactively refreshes expired token in Keychain if needed.
+   * Uses `agy usage --json` first (in parallel with `loadCodeAssist`) when available,
+   * falling back to Cloud Code HTTP APIs if CLI usage returns null or lacks Gemini buckets.
    */
-  async getProfileQuota(alias: string, client?: CloudCodeClient): Promise<UnifiedQuotaSummary> {
+  async getProfileQuota(
+    alias: string,
+    client?: CloudCodeClient,
+    options?: { usageRunner?: IAgyUsageRunner }
+  ): Promise<UnifiedQuotaSummary> {
     const cleanAlias = this.validateAlias(alias);
     const account = `${PROFILE_ACCOUNT_PREFIX}${cleanAlias}`;
     const secret = await this.keychain.findGenericPassword(KEYCHAIN_SERVICE, account);
@@ -308,7 +329,39 @@ export class ProfileService {
       cloudClient.setToken(payload.token);
     }
 
-    const loadResp = await cloudClient.loadCodeAssist();
+    const hasCustomApiBaseUrl = Boolean(
+      process.env.AGY_API_BASE_URL && process.env.AGY_API_BASE_URL !== DEFAULT_CLOUDCODE_BASE_URL
+    );
+    const activeUsageRunner =
+      options?.usageRunner ??
+      this.usageRunner ??
+      (!client && !hasCustomApiBaseUrl ? new LocalAgyCLIUsageRunner() : undefined);
+
+    let preloadedLoadResp = null;
+
+    if (activeUsageRunner) {
+      const [cliUsage, loadResp] = await Promise.all([
+        activeUsageRunner.fetchUsage(payload).catch(() => null),
+        cloudClient.loadCodeAssist().catch(() => null),
+      ]);
+      preloadedLoadResp = loadResp;
+
+      const hasGeminiBucket = Boolean(
+        cliUsage?.groups?.some((g) =>
+          g.buckets?.some((b) => b.id === 'gemini-5h' || b.id === 'gemini-weekly')
+        )
+      );
+
+      if (cliUsage && hasGeminiBucket) {
+        return normalizeCLIUsageData(
+          payload.id_token_email || cleanAlias,
+          cliUsage,
+          loadResp
+        );
+      }
+    }
+
+    const loadResp = preloadedLoadResp ?? (await cloudClient.loadCodeAssist());
     const project = loadResp.cloudaicompanionProject;
 
     let summaryResp = null;
@@ -334,13 +387,18 @@ export class ProfileService {
    */
   async listProfilesWithQuota(options?: {
     client?: CloudCodeClient;
+    usageRunner?: IAgyUsageRunner;
   }): Promise<Array<ProfileSummary & { quota?: UnifiedQuotaSummary }>> {
     const summaries = await this.listProfiles();
     const enriched: Array<ProfileSummary & { quota?: UnifiedQuotaSummary }> = [];
 
     for (const s of summaries) {
       try {
-        const quota = await this.getProfileQuota(s.alias, options?.client);
+        const quota = await this.getProfileQuota(
+          s.alias,
+          options?.client,
+          options?.usageRunner ? { usageRunner: options.usageRunner } : undefined
+        );
         enriched.push({
           ...s,
           tier: quota.tierDisplayName,
@@ -361,9 +419,13 @@ export class ProfileService {
    * Evaluates all stored profiles and determines the best profile based on available quota.
    */
   async getBestProfile(
-    client?: CloudCodeClient
+    client?: CloudCodeClient,
+    options?: { usageRunner?: IAgyUsageRunner }
   ): Promise<{ profile: AntigravityProfile; quota: UnifiedQuotaSummary } | null> {
-    const summariesWithQuota = await this.listProfilesWithQuota({ client });
+    const summariesWithQuota = await this.listProfilesWithQuota({
+      client,
+      usageRunner: options?.usageRunner,
+    });
     if (summariesWithQuota.length === 0) {
       return null;
     }
@@ -406,7 +468,8 @@ export class ProfileService {
    * Automatically selects and switches to the best profile with the highest composite quota score.
    */
   async useBestProfile(
-    client?: CloudCodeClient
+    client?: CloudCodeClient,
+    options?: { usageRunner?: IAgyUsageRunner }
   ): Promise<{ profile: AntigravityProfile; previousAlias?: string; quota: UnifiedQuotaSummary }> {
     const activeProfile = await this.getActiveProfile();
     let previousAlias: string | undefined;
@@ -417,7 +480,7 @@ export class ProfileService {
       previousAlias = matching?.alias;
     }
 
-    const best = await this.getBestProfile(client);
+    const best = await this.getBestProfile(client, options);
     if (!best) {
       throw new AgySwitcherError('No profiles available to select');
     }

@@ -12,7 +12,10 @@ import {
 import {
   type IKeychainService,
   encodeKeyringPayload,
+  parseKeyringPayload,
 } from '../../src/core/keychain.ts';
+import { CloudCodeClient } from '../../src/core/client.ts';
+import type { IAgyUsageRunner } from '../../src/core/agy-cli-usage.ts';
 import {
   AgySwitcherError,
   ProfileNotFoundError,
@@ -284,6 +287,117 @@ describe('Profile Service', () => {
           return true;
         }
       );
+    });
+
+    it('normalizes auth_method oauth to consumer in Keychain and syncs cliTokenPath when provided', async () => {
+      const cliTokenPath = path.join(tempDir, 'antigravity-cli', 'antigravity-oauth-token');
+      const dualService = new ProfileService({
+        keychain: mockKeychain,
+        fallbackPath: testFallbackPath,
+        cliTokenPath,
+      });
+
+      const oauthPayload: AntigravityPayload = {
+        ...payloadPersonal,
+        auth_method: 'oauth',
+      };
+      await dualService.saveProfileWithPayload('oauth-user', oauthPayload);
+
+      const activated = await dualService.useProfile('oauth-user');
+      assert.equal(activated.authMethod, 'consumer');
+      assert.equal(activated.payload.auth_method, 'consumer');
+
+      const primaryRaw = await mockKeychain.findGenericPassword(KEYCHAIN_SERVICE, PRIMARY_ACCOUNT);
+      assert.ok(primaryRaw);
+      assert.equal(parseKeyringPayload(primaryRaw).auth_method, 'consumer');
+
+      const fallbackParsed = JSON.parse(await fs.readFile(testFallbackPath, 'utf8')) as AntigravityPayload;
+      const cliParsed = JSON.parse(await fs.readFile(cliTokenPath, 'utf8')) as AntigravityPayload;
+      assert.equal(fallbackParsed.auth_method, 'consumer');
+      assert.equal(cliParsed.auth_method, 'consumer');
+      assert.equal((await fs.stat(cliTokenPath)).mode & 0o777, 0o600);
+    });
+  });
+
+  describe('getProfileQuota with CLI usage runner & HTTP fallback', () => {
+    it('uses CLI usage runner when Gemini buckets are returned and falls back to HTTP when null/empty', async () => {
+      await profileService.saveProfileWithPayload('ultra', payloadWork);
+
+      let summaryEndpointCalled = 0;
+      const mockClient = new CloudCodeClient({
+        fetchFn: async (input) => {
+          const url = String(input);
+          if (url.includes('loadCodeAssist')) {
+            return new Response(
+              JSON.stringify({
+                cloudaicompanionProject: 'projects/ultra-1',
+                currentTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.includes('retrieveUserQuotaSummary')) {
+            summaryEndpointCalled++;
+            return new Response(
+              JSON.stringify({
+                groups: [
+                  {
+                    buckets: [
+                      { bucketId: '3p-5h', window: '5h', remainingFraction: 0.4 },
+                      { bucketId: '3p-weekly', window: 'weekly', remainingFraction: 0.3 },
+                    ],
+                  },
+                ],
+              }),
+              { status: 200 }
+            );
+          }
+          if (url.includes('retrieveUserQuota')) {
+            return new Response(
+              JSON.stringify({
+                buckets: [{ modelId: 'gemini-2.5-pro', remainingFraction: 0.9 }],
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response('not found', { status: 404 });
+        },
+      });
+
+      const cliRunner: IAgyUsageRunner = {
+        fetchUsage: async () => ({
+          groups: [
+            {
+              name: 'Gemini',
+              buckets: [
+                { id: 'gemini-5h', window: '5h', remaining_fraction: 0.92 },
+                { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.65 },
+              ],
+            },
+          ],
+        }),
+      };
+
+      const cliQuota = await profileService.getProfileQuota('ultra', mockClient, {
+        usageRunner: cliRunner,
+      });
+      assert.equal(summaryEndpointCalled, 0);
+      assert.equal(cliQuota.tierId, 'g1-ultra-tier');
+      assert.equal(cliQuota.isPaidTier, true);
+      assert.equal(cliQuota.gemini5h?.percentage, 92);
+      assert.equal(cliQuota.geminiWeekly?.percentage, 65);
+      assert.equal(cliQuota.geminiOverall.remainingFraction, 0.65);
+
+      const nullRunner: IAgyUsageRunner = {
+        fetchUsage: async () => null,
+      };
+      const httpQuota = await profileService.getProfileQuota('ultra', mockClient, {
+        usageRunner: nullRunner,
+      });
+      assert.equal(summaryEndpointCalled, 1);
+      assert.equal(httpQuota.gemini5h, undefined);
+      assert.equal(httpQuota.claude5h?.percentage, 40);
+      assert.equal(httpQuota.claudeWeekly?.percentage, 30);
     });
   });
 

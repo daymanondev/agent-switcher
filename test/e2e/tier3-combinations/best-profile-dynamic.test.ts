@@ -20,6 +20,7 @@ describe('Tier 3: Cross-Feature: Dynamic Best Profile Selection & Failover', () 
 
   const rawAlpha = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadAlpha)).toString('base64')}`;
   const rawBeta = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadBeta)).toString('base64')}`;
+  const rawBetaNormalized = `go-keyring-base64:${Buffer.from(JSON.stringify({ ...payloadBeta, auth_method: 'consumer' })).toString('base64')}`;
   const rawGamma = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadGamma)).toString('base64')}`;
 
   beforeEach(async () => {
@@ -56,7 +57,8 @@ describe('Tier 3: Cross-Feature: Dynamic Best Profile Selection & Failover', () 
     const res = await ctx.cli.run(['best']);
     assert.equal(res.exitCode, 0);
     assert.match(res.stdout, /Selected 'beta' as best profile/);
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawBeta);
+    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawBetaNormalized);
+    assert.equal(ctx.fs.readFallback().auth_method, 'consumer');
   });
 
   it('2. failover away from exhausted active profile (<5% in 5h window)', async () => {

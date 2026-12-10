@@ -325,4 +325,33 @@ describe('Paseo Plugin Manifest, Contributions & Handlers', () => {
     const removed = await handlers.remove({ alias: 'work' });
     assert.equal(removed.ok, true);
   });
+
+  it('exposes gemini5h and geminiWeekly in ProfileItemView when returned by ProfileService', async () => {
+    await keychain.addGenericPassword(KEYCHAIN_SERVICE, PRIMARY_ACCOUNT, encodeKeyringPayload(payloadA));
+    const cliService = new ProfileService({
+      keychain,
+      fallbackPath: path.join(tmpDir, 'jetski-standalone-oauth-token'),
+      usageRunner: {
+        fetchUsage: async () => ({
+          groups: [
+            {
+              buckets: [
+                { id: 'gemini-5h', window: '5h', remaining_fraction: 0.91 },
+                { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.64 },
+              ],
+            },
+          ],
+        }),
+      },
+    });
+    await cliService.saveProfile('work');
+
+    const handlers = createPluginHandlers({ profileService: cliService, client });
+    const listed = await handlers.list({ fetchQuota: true });
+    assert.equal(listed.ok, true);
+    if (!listed.ok) throw new Error('expected ok');
+    assert.equal(listed.profiles[0]?.gemini5h?.percentage, 91);
+    assert.equal(listed.profiles[0]?.geminiWeekly?.percentage, 64);
+    assert.equal(listed.profiles[0]?.gemini?.percentage, 64);
+  });
 });

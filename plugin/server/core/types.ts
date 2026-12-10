@@ -163,6 +163,8 @@ export interface UnifiedQuotaSummary {
   fetchedAt: string;
   isPaidTier: boolean;
   isUsable: boolean;
+  gemini5h?: QuotaBucketSummary;
+  geminiWeekly?: QuotaBucketSummary;
   claude5h?: QuotaBucketSummary;
   claudeWeekly?: QuotaBucketSummary;
   geminiOverall: QuotaBucketSummary;

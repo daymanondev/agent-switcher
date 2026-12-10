@@ -16,6 +16,7 @@ describe('Tier 4 Scenario 2: Depleted Quota Automatic Failover Workflow', () => 
 
   const rawWork = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadWork)).toString('base64')}`;
   const rawPersonal = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadPersonal)).toString('base64')}`;
+  const rawPersonalNormalized = `go-keyring-base64:${Buffer.from(JSON.stringify({ ...payloadPersonal, auth_method: 'consumer' })).toString('base64')}`;
 
   beforeEach(async () => {
     ctx = await createTestContext();
@@ -90,7 +91,8 @@ describe('Tier 4 Scenario 2: Depleted Quota Automatic Failover Workflow', () => 
 
     await ctx.cli.run(['best']);
     const active = ctx.keychain.getItem('gemini', 'antigravity');
-    assert.equal(active, rawPersonal);
+    assert.equal(active, rawPersonalNormalized);
+    assert.equal(ctx.fs.readFallback().auth_method, 'consumer');
   });
 
   it('Step 5: verify fallback token file updated to "personal" with 0600 mode for uninterrupted IDE usage', async () => {

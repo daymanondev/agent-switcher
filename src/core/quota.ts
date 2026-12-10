@@ -7,6 +7,14 @@ import type {
   UnifiedQuotaSummary,
   RawQuotaSummaryBucket,
 } from './types.ts';
+import type { AgyUsageCommandData } from './agy-cli-usage.ts';
+
+const PAID_TIER_IDS = new Set([
+  'g1-pro-tier',
+  'g1-ultra-tier',
+  'standard-tier',
+  'enterprise-tier',
+]);
 
 /**
  * Clamps floating fraction to [0.0, 1.0].
@@ -115,7 +123,7 @@ export function normalizeQuotaData(
 
   const isPaidTier = Boolean(
     paidTierId ||
-    (currentTierId && ['g1-pro-tier', 'standard-tier', 'enterprise-tier'].includes(currentTierId))
+    (currentTierId && PAID_TIER_IDS.has(currentTierId))
   );
 
   const rawProject = loadCodeAssistResp.cloudaicompanionProject;
@@ -270,6 +278,160 @@ export function normalizeQuotaData(
     claudeWeekly,
     geminiOverall,
     geminiModels,
+    overallScore,
+    notes: notes.length > 0 ? notes : undefined,
+  };
+}
+
+/**
+ * Normalizes `agy usage --json` CLI output (with optional `loadCodeAssist` tier metadata)
+ * into a UnifiedQuotaSummary tracking Gemini 5h & Weekly buckets.
+ */
+export function normalizeCLIUsageData(
+  email: string,
+  usageData: AgyUsageCommandData,
+  loadCodeAssistResp?: LoadCodeAssistResponse | null,
+  now: Date = new Date()
+): UnifiedQuotaSummary {
+  const notes: string[] = [];
+
+  const paidTierId = loadCodeAssistResp?.paidTier?.id;
+  const currentTierId = loadCodeAssistResp?.currentTier?.id;
+  const ineligibleTier = loadCodeAssistResp?.ineligibleTiers?.[0];
+
+  const tierId = paidTierId || currentTierId || ineligibleTier?.tierId || 'unknown';
+  const tierDisplayName =
+    loadCodeAssistResp?.paidTier?.name ||
+    loadCodeAssistResp?.currentTier?.name ||
+    ineligibleTier?.tierName ||
+    (tierId === 'free-tier' ? 'Free Tier' : 'Antigravity');
+
+  const isPaidTier = Boolean(
+    paidTierId ||
+    (currentTierId && PAID_TIER_IDS.has(currentTierId))
+  );
+
+  const rawProject = loadCodeAssistResp?.cloudaicompanionProject;
+  const projectId =
+    typeof rawProject === 'string' && rawProject.trim().length > 0 ? rawProject.trim() : undefined;
+  const hasProject = loadCodeAssistResp == null ? true : Boolean(projectId);
+
+  if (loadCodeAssistResp != null && !projectId) {
+    notes.push('No Cloud AI Companion project found (unentitled or free tier account)');
+  }
+  if (ineligibleTier?.reasonMessage) {
+    notes.push(ineligibleTier.reasonMessage);
+  }
+
+  let gemini5h: QuotaBucketSummary | undefined;
+  let geminiWeekly: QuotaBucketSummary | undefined;
+
+  for (const group of usageData.groups ?? []) {
+    for (const bucket of group.buckets ?? []) {
+      const bucketId = bucket.id ?? '';
+      const frac = clampFraction(bucket.remaining_fraction);
+      const pct = fractionToPercentage(frac);
+      const resetTime = bucket.reset_time;
+      const disabled = Boolean(bucket.disabled);
+      const humanCountdown = formatCountdown(resetTime, now);
+
+      if (bucketId === 'gemini-5h') {
+        gemini5h = {
+          bucketId: 'gemini-5h',
+          displayName: 'Gemini (5h)',
+          window: '5h',
+          remainingFraction: frac,
+          percentage: pct,
+          resetTime,
+          humanCountdown,
+          disabled,
+        };
+      } else if (bucketId === 'gemini-weekly') {
+        geminiWeekly = {
+          bucketId: 'gemini-weekly',
+          displayName: 'Gemini (Weekly)',
+          window: 'weekly',
+          remainingFraction: frac,
+          percentage: pct,
+          resetTime,
+          humanCountdown,
+          disabled,
+        };
+      }
+    }
+  }
+
+  const f5h = gemini5h?.disabled ? 0.0 : (gemini5h?.remainingFraction ?? 0.0);
+  const fWeek = geminiWeekly?.disabled ? 0.0 : (geminiWeekly?.remainingFraction ?? 0.0);
+
+  let overallFraction = 0.0;
+  let overallResetTime: string | undefined;
+  let overallDisabled = false;
+
+  if (gemini5h && geminiWeekly) {
+    overallFraction = Math.min(f5h, fWeek);
+    overallResetTime = f5h <= fWeek
+      ? (gemini5h.resetTime ?? geminiWeekly.resetTime)
+      : (geminiWeekly.resetTime ?? gemini5h.resetTime);
+    overallDisabled = gemini5h.disabled && geminiWeekly.disabled;
+  } else if (gemini5h) {
+    overallFraction = f5h;
+    overallResetTime = gemini5h.resetTime;
+    overallDisabled = gemini5h.disabled;
+  } else if (geminiWeekly) {
+    overallFraction = fWeek;
+    overallResetTime = geminiWeekly.resetTime;
+    overallDisabled = geminiWeekly.disabled;
+  }
+
+  const geminiOverall: QuotaBucketSummary = {
+    bucketId: 'gemini-overall',
+    displayName: 'Gemini Overall',
+    remainingFraction: overallFraction,
+    percentage: fractionToPercentage(overallFraction),
+    resetTime: overallResetTime,
+    humanCountdown: formatCountdown(overallResetTime, now),
+    disabled: overallDisabled,
+  };
+
+  const hasAvailableQuota = f5h > 0 || fWeek > 0;
+  const isUsable = hasProject && tierId !== 'free-tier' && hasAvailableQuota;
+
+  const tBonus = isPaidTier ? 5.0 : 0.0;
+  let score = 0.0;
+  if (gemini5h && geminiWeekly) {
+    score = 60.0 * f5h + 40.0 * fWeek + tBonus;
+  } else if (gemini5h || geminiWeekly) {
+    score = 100.0 * Math.max(f5h, fWeek) + tBonus;
+  }
+
+  if ((gemini5h && f5h < 0.05) || (geminiWeekly && fWeek < 0.05)) {
+    score *= 0.10;
+  }
+  if (!isUsable && !hasProject) {
+    score = 0.0;
+  }
+  const overallScore = Math.round(score * 100) / 100;
+
+  if (gemini5h && !gemini5h.disabled && gemini5h.remainingFraction < 0.05) {
+    notes.push('Gemini 5-hour quota severely depleted (< 5% remaining)');
+  }
+  if (geminiWeekly && !geminiWeekly.disabled && geminiWeekly.remainingFraction < 0.05) {
+    notes.push('Gemini weekly quota severely depleted (< 5% remaining)');
+  }
+
+  return {
+    email,
+    tierId,
+    tierDisplayName,
+    projectId,
+    fetchedAt: now.toISOString(),
+    isPaidTier,
+    isUsable,
+    gemini5h,
+    geminiWeekly,
+    geminiOverall,
+    geminiModels: {},
     overallScore,
     notes: notes.length > 0 ? notes : undefined,
   };

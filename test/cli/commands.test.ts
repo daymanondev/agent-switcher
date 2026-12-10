@@ -13,6 +13,7 @@ import {
   type IKeychainService,
 } from '../../src/core/index.ts';
 import { CloudCodeClient } from '../../src/core/client.ts';
+import type { IAgyUsageRunner } from '../../src/core/agy-cli-usage.ts';
 import { parseCliArgs, runCli } from '../../src/cli/index.ts';
 
 class MemoryKeychain implements IKeychainService {
@@ -262,5 +263,50 @@ describe('CLI Argument Parser & Commands', () => {
       1
     );
     assert.match(errOut.getStderr(), /unknown command 'bogus'/);
+  });
+
+  it('ls, ls --json, and status display gemini5h and geminiWeekly when CLI usage runner succeeds', async () => {
+    await keychain.addGenericPassword(KEYCHAIN_SERVICE, PRIMARY_ACCOUNT, encodeKeyringPayload(payloadA));
+    await service.saveProfile('pro1');
+
+    const usageRunner: IAgyUsageRunner = {
+      fetchUsage: async () => ({
+        groups: [
+          {
+            name: 'Gemini',
+            buckets: [
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.85 },
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.72 },
+            ],
+          },
+        ],
+      }),
+    };
+
+    const lsHuman = makeIo();
+    assert.equal(
+      await runCli(['ls'], { profileService: service, client, usageRunner, io: lsHuman.io }),
+      0
+    );
+    assert.match(lsHuman.getStdout(), /85%/);
+    assert.match(lsHuman.getStdout(), /72%/);
+    assert.doesNotMatch(lsHuman.getStdout(), /N\/A/);
+
+    const lsJson = makeIo();
+    assert.equal(
+      await runCli(['ls', '--json'], { profileService: service, client, usageRunner, io: lsJson.io }),
+      0
+    );
+    const parsedLs = JSON.parse(lsJson.getStdout());
+    assert.equal(parsedLs[0].quota.gemini5h.percentage, 85);
+    assert.equal(parsedLs[0].quota.geminiWeekly.percentage, 72);
+
+    const statusHuman = makeIo();
+    assert.equal(
+      await runCli(['status'], { profileService: service, client, usageRunner, io: statusHuman.io }),
+      0
+    );
+    assert.match(statusHuman.getStdout(), /Gemini 5h\s+:.*85%/);
+    assert.match(statusHuman.getStdout(), /Gemini Weekly:.*72%/);
   });
 });

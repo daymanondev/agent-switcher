@@ -15,6 +15,7 @@ describe('Tier 3: Cross-Feature: CLI & Paseo Plugin State Consistency', () => {
 
   const rawWork = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadWork)).toString('base64')}`;
   const rawPersonal = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadPersonal)).toString('base64')}`;
+  const rawPersonalNormalized = `go-keyring-base64:${Buffer.from(JSON.stringify({ ...payloadPersonal, auth_method: 'consumer' })).toString('base64')}`;
 
   beforeEach(async () => {
     ctx = await createTestContext();
@@ -85,8 +86,9 @@ describe('Tier 3: Cross-Feature: CLI & Paseo Plugin State Consistency', () => {
     const activeKeychain = ctx.keychain.getItem('gemini', 'antigravity');
     const fallbackFile = ctx.fs.readFallback();
 
-    assert.equal(activeKeychain, rawPersonal);
+    assert.equal(activeKeychain, rawPersonalNormalized);
     assert.equal(fallbackFile.id_token_email, 'personal@domain.com');
     assert.equal(fallbackFile.token.access_token, 'ya29.personal');
+    assert.equal(fallbackFile.auth_method, 'consumer');
   });
 });

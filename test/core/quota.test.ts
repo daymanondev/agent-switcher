@@ -6,6 +6,7 @@ import {
   formatCountdown,
   formatModelDisplayName,
   normalizeQuotaData,
+  normalizeCLIUsageData,
 } from '../../src/core/quota.ts';
 import type {
   LoadCodeAssistResponse,
@@ -209,5 +210,125 @@ describe('Quota Normalizer & Formatting (Unit Tests)', () => {
     assert.equal(result.geminiOverall.remainingFraction, 0.0);
     assert.deepEqual(result.geminiModels, {});
     assert.equal(result.isUsable, false); // No available quota
+  });
+
+  it('9. normalizeQuotaData recognizes g1-ultra-tier as a paid tier', () => {
+    const loadResp: LoadCodeAssistResponse = {
+      cloudaicompanionProject: 'projects/ultra-1',
+      currentTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
+    };
+    const result = normalizeQuotaData('ultra@example.com', loadResp, null, {
+      buckets: [{ modelId: 'gemini-2.5-pro', remainingFraction: 1.0 }],
+    });
+    assert.equal(result.tierId, 'g1-ultra-tier');
+    assert.equal(result.isPaidTier, true);
+    assert.equal(result.isUsable, true);
+  });
+
+  it('10. normalizeCLIUsageData decodes gemini-5h/weekly, min geminiOverall, g1-ultra-tier, and 60/40 score', () => {
+    const fixedNow = new Date('2026-12-10T12:00:00Z');
+    const loadResp: LoadCodeAssistResponse = {
+      cloudaicompanionProject: 'projects/ultra-proj',
+      currentTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
+    };
+
+    const result = normalizeCLIUsageData(
+      'ultra@example.com',
+      {
+        groups: [
+          {
+            name: 'Gemini',
+            buckets: [
+              {
+                id: 'gemini-5h',
+                window: '5h',
+                remaining_fraction: 0.8,
+                reset_time: '2026-12-10T17:00:00Z',
+                disabled: false,
+              },
+              {
+                id: 'gemini-weekly',
+                window: 'weekly',
+                remaining_fraction: 0.5,
+                reset_time: '2026-12-17T00:00:00Z',
+                disabled: false,
+              },
+              {
+                id: 'claude-5h',
+                window: '5h',
+                remaining_fraction: 0.1,
+              },
+            ],
+          },
+        ],
+      },
+      loadResp,
+      fixedNow
+    );
+
+    assert.equal(result.tierId, 'g1-ultra-tier');
+    assert.equal(result.tierDisplayName, 'Google AI Ultra');
+    assert.equal(result.isPaidTier, true);
+    assert.equal(result.isUsable, true);
+    assert.equal(result.claude5h, undefined);
+    assert.equal(result.claudeWeekly, undefined);
+
+    assert.ok(result.gemini5h);
+    assert.equal(result.gemini5h?.remainingFraction, 0.8);
+    assert.equal(result.gemini5h?.percentage, 80);
+    assert.equal(result.gemini5h?.humanCountdown, '5h 0m');
+
+    assert.ok(result.geminiWeekly);
+    assert.equal(result.geminiWeekly?.remainingFraction, 0.5);
+    assert.equal(result.geminiWeekly?.percentage, 50);
+    assert.equal(result.geminiWeekly?.humanCountdown, '6d 12h');
+
+    // geminiOverall = min(0.8, 0.5) = 0.5
+    assert.equal(result.geminiOverall.remainingFraction, 0.5);
+    assert.equal(result.geminiOverall.percentage, 50);
+
+    // Score: 60*0.8 + 40*0.5 + 5 = 48 + 20 + 5 = 73.0
+    assert.equal(result.overallScore, 73.0);
+  });
+
+  it('11. normalizeCLIUsageData applies 0.10x bottleneck penalty when gemini-5h or gemini-weekly < 5%', () => {
+    const fixedNow = new Date('2026-12-10T12:00:00Z');
+    const loadResp: LoadCodeAssistResponse = {
+      cloudaicompanionProject: 'projects/pro-proj',
+      paidTier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    };
+
+    const lowWeekly = normalizeCLIUsageData(
+      'pro@example.com',
+      {
+        groups: [
+          {
+            buckets: [
+              { id: 'gemini-5h', remaining_fraction: 0.9 },
+              { id: 'gemini-weekly', remaining_fraction: 0.02 },
+            ],
+          },
+        ],
+      },
+      loadResp,
+      fixedNow
+    );
+    // 60*0.9 + 40*0.02 + 5 = 54 + 0.8 + 5 = 59.8 -> * 0.10 = 5.98
+    assert.equal(lowWeekly.overallScore, 5.98);
+    assert.ok(lowWeekly.notes?.some((n) => n.includes('weekly')));
+
+    // Single bucket only: 100 * max + bonus
+    const singleBucket = normalizeCLIUsageData(
+      'solo@example.com',
+      {
+        groups: [{ buckets: [{ id: 'gemini-5h', remaining_fraction: 0.7 }] }],
+      },
+      null,
+      fixedNow
+    );
+    assert.equal(singleBucket.isPaidTier, false);
+    assert.equal(singleBucket.isUsable, true);
+    assert.equal(singleBucket.geminiOverall.remainingFraction, 0.7);
+    assert.equal(singleBucket.overallScore, 70.0);
   });
 });

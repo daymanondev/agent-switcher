@@ -66,18 +66,20 @@ export function formatProfileTable(entries: ProfileListEntry[]): string {
     const alias = entry.alias;
     const email = entry.email ?? 'unknown';
     const tier = entry.quota?.tierId ?? entry.tier ?? (entry.quotaError ? 'err' : 'unknown');
+    const q5hBucket = entry.quota?.gemini5h ?? entry.quota?.claude5h;
+    const qWeeklyBucket = entry.quota?.geminiWeekly ?? entry.quota?.claudeWeekly;
     const gemini = entry.quota
       ? formatBucketCell(entry.quota.geminiOverall)
       : entry.quotaError
         ? 'unavailable'
         : '-';
     const q5h = entry.quota
-      ? formatBucketCell(entry.quota.claude5h)
+      ? formatBucketCell(q5hBucket)
       : entry.quotaError
         ? 'unavailable'
         : '-';
     const qWeekly = entry.quota
-      ? formatBucketCell(entry.quota.claudeWeekly, { includeStamp: true })
+      ? formatBucketCell(qWeeklyBucket, { includeStamp: true })
       : entry.quotaError
         ? 'unavailable'
         : '-';
@@ -141,9 +143,15 @@ export function formatActiveStatus(
 
   if (quota) {
     lines.push(`Tier         : ${quota.tierDisplayName} (${quota.tierId})`);
-    lines.push(`Gemini (5h)  : ${formatBucketCell(quota.geminiOverall, { includeStamp: true })}`);
-    lines.push(`Claude 5h    : ${formatBucketCell(quota.claude5h, { includeStamp: true })}`);
-    lines.push(`Claude Weekly: ${formatBucketCell(quota.claudeWeekly, { includeStamp: true })}`);
+    if (quota.gemini5h || quota.geminiWeekly) {
+      lines.push(`Gemini       : ${formatBucketCell(quota.geminiOverall, { includeStamp: true })}`);
+      lines.push(`Gemini 5h    : ${formatBucketCell(quota.gemini5h, { includeStamp: true })}`);
+      lines.push(`Gemini Weekly: ${formatBucketCell(quota.geminiWeekly, { includeStamp: true })}`);
+    } else {
+      lines.push(`Gemini (5h)  : ${formatBucketCell(quota.geminiOverall, { includeStamp: true })}`);
+      lines.push(`Claude 5h    : ${formatBucketCell(quota.claude5h, { includeStamp: true })}`);
+      lines.push(`Claude Weekly: ${formatBucketCell(quota.claudeWeekly, { includeStamp: true })}`);
+    }
   }
 
   return `${lines.join('\n')}\n`;

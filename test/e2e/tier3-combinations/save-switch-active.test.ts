@@ -14,7 +14,9 @@ describe('Tier 3: Cross-Feature: Save, Switch & Active State Lifecycle', () => {
   };
 
   const rawA = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadA)).toString('base64')}`;
+  const rawANormalized = `go-keyring-base64:${Buffer.from(JSON.stringify({ ...payloadA, auth_method: 'consumer' })).toString('base64')}`;
   const rawB = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadB)).toString('base64')}`;
+  const rawBNormalized = `go-keyring-base64:${Buffer.from(JSON.stringify({ ...payloadB, auth_method: 'consumer' })).toString('base64')}`;
 
   beforeEach(async () => {
     ctx = await createTestContext();
@@ -42,7 +44,8 @@ describe('Tier 3: Cross-Feature: Save, Switch & Active State Lifecycle', () => {
     assert.equal(switchRes.exitCode, 0);
 
     const activeRaw = ctx.keychain.getItem('gemini', 'antigravity');
-    assert.equal(activeRaw, rawB);
+    assert.equal(activeRaw, rawBNormalized);
+    assert.equal(ctx.fs.readFallback().auth_method, 'consumer');
   });
 
   it('3. switches back to "alpha" and verifies active credentials update', async () => {
@@ -50,11 +53,12 @@ describe('Tier 3: Cross-Feature: Save, Switch & Active State Lifecycle', () => {
     ctx.keychain.setItem('gemini', 'antigravity-profile:beta', rawB);
 
     await ctx.cli.run(['use', 'beta']);
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawB);
+    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawBNormalized);
 
     const switchBack = await ctx.cli.run(['use', 'alpha']);
     assert.equal(switchBack.exitCode, 0);
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawA);
+    assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawANormalized);
+    assert.equal(ctx.fs.readFallback().auth_method, 'consumer');
   });
 
   it('4. deleting profile "beta" does not affect active profile "alpha"', async () => {
