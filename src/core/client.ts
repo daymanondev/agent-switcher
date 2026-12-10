@@ -22,9 +22,11 @@ import {
 } from './token.ts';
 
 export const DEFAULT_CLOUDCODE_BASE_URL = 'https://daily-cloudcode-pa.googleapis.com';
+export const DEFAULT_CLOUDCODE_USER_AGENT = 'antigravity/1.5.25 darwin/arm64';
 
 export interface CloudCodeClientOptions {
   baseUrl?: string;
+  userAgent?: string;
   tokenUrl?: string;
   fetchFn?: typeof fetch;
   timeoutMs?: number;
@@ -34,6 +36,7 @@ export interface CloudCodeClientOptions {
 
 export class CloudCodeClient {
   private readonly baseUrl: string;
+  private readonly userAgent: string;
   private readonly tokenUrl: string;
   private readonly fetchFn: typeof fetch;
   private readonly timeoutMs: number;
@@ -45,6 +48,10 @@ export class CloudCodeClient {
       options?.baseUrl ??
       process.env.AGY_API_BASE_URL ??
       DEFAULT_CLOUDCODE_BASE_URL;
+    this.userAgent =
+      options?.userAgent ??
+      process.env.AGY_USER_AGENT ??
+      DEFAULT_CLOUDCODE_USER_AGENT;
     this.tokenUrl =
       options?.tokenUrl ??
       process.env.AGY_TOKEN_URL ??
@@ -104,6 +111,7 @@ export class CloudCodeClient {
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
+          'User-Agent': this.userAgent,
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify(body),

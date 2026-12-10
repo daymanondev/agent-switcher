@@ -1,0 +1,238 @@
+import Foundation
+import AgentSwitchCore
+
+public struct BannerNotification: Equatable {
+    public enum Kind {
+        case success
+        case info
+        case error
+    }
+
+    public let kind: Kind
+    public let message: String
+}
+
+@MainActor
+public final class SwitcherViewModel: ObservableObject {
+    private static let defaultProviderKey = "AgentSwitch.DefaultProvider"
+
+    @Published public var selectedProvider: ProviderID {
+        didSet {
+            if oldValue != selectedProvider {
+                errorMessage = nil
+                Task {
+                    await loadProvider(selectedProvider, fetchQuota: true)
+                }
+            }
+        }
+    }
+
+    @Published public var defaultStartupProvider: ProviderID {
+        didSet {
+            UserDefaults.standard.set(defaultStartupProvider.rawValue, forKey: Self.defaultProviderKey)
+        }
+    }
+
+    @Published public private(set) var profilesByProvider: [ProviderID: [AccountProfileSummary]] = [:]
+    @Published public private(set) var activeSessionByProvider: [ProviderID: ActiveSessionInfo] = [:]
+    @Published public private(set) var lastRefreshedByProvider: [ProviderID: Date] = [:]
+    @Published public private(set) var isLoading: Bool = false
+    @Published public private(set) var isPerformingAction: Bool = false
+    @Published public var banner: BannerNotification?
+    @Published public var errorMessage: String?
+
+    private let registry: ProviderRegistry
+    private var activeOAuthTask: Task<AccountProfileSummary, Error>?
+
+    public init(registry: ProviderRegistry = ProviderRegistry()) {
+        self.registry = registry
+        let savedRaw = UserDefaults.standard.string(forKey: Self.defaultProviderKey)
+        let startup = savedRaw.flatMap(ProviderID.init(rawValue:)) ?? .antigravity
+        self.defaultStartupProvider = startup
+        self.selectedProvider = startup
+    }
+
+    public var currentProfiles: [AccountProfileSummary] {
+        profilesByProvider[selectedProvider] ?? []
+    }
+
+    public var currentActiveSession: ActiveSessionInfo? {
+        activeSessionByProvider[selectedProvider]
+    }
+
+    public var currentLastRefreshed: Date? {
+        lastRefreshedByProvider[selectedProvider]
+    }
+
+    public var currentProvider: any AccountProvider {
+        registry.provider(for: selectedProvider)
+    }
+
+    public func provider(for id: ProviderID) -> any AccountProvider {
+        registry.provider(for: id)
+    }
+
+    public func refreshCurrentProvider() async {
+        await loadProvider(selectedProvider, fetchQuota: true)
+    }
+
+    public func refreshAllProvidersMetadataOnly() async {
+        for pid in ProviderID.allCases {
+            await loadProvider(pid, fetchQuota: false)
+        }
+    }
+
+    public func loadProvider(_ providerID: ProviderID, fetchQuota: Bool) async {
+        let provider = registry.provider(for: providerID)
+        isLoading = true
+        errorMessage = nil
+
+        do {
+            async let activeTask = provider.getActiveSession()
+            let profiles: [AccountProfileSummary]
+            if fetchQuota {
+                profiles = try await provider.listProfilesWithQuota()
+                lastRefreshedByProvider[providerID] = Date()
+            } else {
+                profiles = try await provider.listProfiles()
+            }
+            let active = try await activeTask
+
+            profilesByProvider[providerID] = profiles
+            activeSessionByProvider[providerID] = active
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+
+        isLoading = false
+    }
+
+    public func switchProfile(providerID: ProviderID? = nil, alias: String) async {
+        let targetID = providerID ?? selectedProvider
+        let provider = registry.provider(for: targetID)
+        isPerformingAction = true
+        errorMessage = nil
+
+        do {
+            let result = try await provider.switchProfile(alias: alias)
+            await loadProvider(targetID, fetchQuota: true)
+            let detail = result.email.map { " (\($0))" } ?? ""
+            showBanner(
+                kind: .success,
+                message: "Switched \(targetID.displayName) to \(result.alias)\(detail). New \(targetID.cliName) sessions will use this account."
+            )
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+
+        isPerformingAction = false
+    }
+
+    public func switchToBest() async {
+        let targetID = selectedProvider
+        let provider = registry.provider(for: targetID)
+        isPerformingAction = true
+        errorMessage = nil
+
+        do {
+            let result = try await provider.switchToBest()
+            await loadProvider(targetID, fetchQuota: true)
+            if result.previousAlias == result.alias {
+                showBanner(
+                    kind: .info,
+                    message: "\(result.alias) already has the best available \(targetID.displayName) quota."
+                )
+            } else {
+                showBanner(
+                    kind: .success,
+                    message: "Switched to best account: \(result.alias). New \(targetID.cliName) sessions will use this account."
+                )
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+
+        isPerformingAction = false
+    }
+
+    public func saveActiveProfile(alias: String, force: Bool) async throws {
+        let targetID = selectedProvider
+        let provider = registry.provider(for: targetID)
+        isPerformingAction = true
+        errorMessage = nil
+        defer { isPerformingAction = false }
+
+        let saved = try await provider.saveActiveProfile(alias: alias, force: force)
+        await loadProvider(targetID, fetchQuota: true)
+        showBanner(kind: .success, message: "Saved active \(targetID.displayName) session as \"\(saved.alias)\".")
+    }
+
+    public func addAccount(alias: String, method: AddAccountMethod, force: Bool) async throws {
+        let targetID = selectedProvider
+        let provider = registry.provider(for: targetID)
+        isPerformingAction = true
+        errorMessage = nil
+        defer {
+            activeOAuthTask = nil
+            isPerformingAction = false
+        }
+
+        let task = Task {
+            try await provider.addAccount(alias: alias, method: method, force: force)
+        }
+        activeOAuthTask = task
+
+        let added = try await task.value
+        await loadProvider(targetID, fetchQuota: true)
+        showBanner(kind: .success, message: "Added \(targetID.displayName) account \"\(added.alias)\".")
+    }
+
+    public func cancelPendingAddAccount() {
+        activeOAuthTask?.cancel()
+        activeOAuthTask = nil
+    }
+
+    public func deleteProfile(providerID: ProviderID, alias: String) async {
+        let provider = registry.provider(for: providerID)
+        isPerformingAction = true
+        errorMessage = nil
+
+        do {
+            let deleted = try await provider.deleteProfile(alias: alias)
+            await loadProvider(providerID, fetchQuota: false)
+            if deleted {
+                showBanner(kind: .info, message: "Removed profile \"\(alias)\" from \(providerID.displayName).")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+
+        isPerformingAction = false
+    }
+
+    public func renameProfile(providerID: ProviderID, from oldAlias: String, to newAlias: String) async throws {
+        let provider = registry.provider(for: providerID)
+        isPerformingAction = true
+        errorMessage = nil
+        defer { isPerformingAction = false }
+
+        let renamed = try await provider.renameProfile(from: oldAlias, to: newAlias)
+        await loadProvider(providerID, fetchQuota: true)
+        showBanner(kind: .success, message: "Renamed \"\(oldAlias)\" → \"\(renamed.alias)\".")
+    }
+
+    public func dismissBanner() {
+        banner = nil
+    }
+
+    private func showBanner(kind: BannerNotification.Kind, message: String) {
+        banner = BannerNotification(kind: kind, message: message)
+        let capturedMessage = message
+        Task {
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            if self.banner?.message == capturedMessage {
+                self.banner = nil
+            }
+        }
+    }
+}

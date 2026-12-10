@@ -10,3 +10,8 @@ coverage/
 .DS_Store
 .env
 *.log
+
+# Swift / macOS build artifacts
+macos/.build/
+macos/.swiftpm/
+macos/dist/

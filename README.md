@@ -1,36 +1,63 @@
 # agy-switcher
 
-Fast, Keychain-backed account switcher and multi-window quota monitor for **Google Antigravity CLI (`agy`)** and **Paseo Desktop** on macOS.
+Fast, Keychain-backed account switcher and quota monitor for **Google Antigravity CLI (`agy`)**, **OpenAI Codex CLI (`codex`)**, and **Paseo Desktop** on macOS.
 
-Switch between multiple Google accounts in one command (or one click in Paseo) without `/logout` + browser re-authentication, while tracking **Tier**, **Gemini (5h)**, **Claude / GPT (5h)**, and **Claude / GPT (Weekly)** limits with live reset timestamps.
+Switch between multiple accounts in one click on the macOS Menu Bar (**Agent Switch**) or one command in your terminal (`agy-switcher` / `agys`)—without `/logout` or manual browser re-authentication—while tracking 5-hour and weekly quota windows with live local reset countdowns.
 
 ---
 
 ## Why `agy-switcher`?
 
-`agy` stores only one active session in macOS Keychain (`service="gemini"`, `account="antigravity"`). Juggling multiple Google accounts normally forces you to `/logout` and re-authenticate through the browser every time.
+`agy` stores only one active session in macOS Keychain (`service="gemini"`, `account="antigravity"`), and `codex` stores one active credential file (`~/.codex/auth.json`). Juggling multiple accounts normally forces repeated logouts and re-logins.
 
-`agy-switcher` solves this cleanly:
+`agy-switcher` solves this cleanly across three interfaces:
 
-- **Zero plaintext refresh tokens on disk:** Saved profiles are stored inside **macOS Keychain** (`service="gemini"`, `account="antigravity-profile:<alias>"`), never inside this repository or plaintext profile files.
-- **Full 5h + Weekly visibility:** Queries Google Cloud Code Assist's internal quota endpoints (`loadCodeAssist`, `retrieveUserQuotaSummary`, `retrieveUserQuota`) in parallel—showing both the 5-hour rolling window and the 7-day weekly limit with local reset times.
-- **One shared core, two interfaces:**
-  - **CLI (`agy-switcher` / `agys`)** with interactive TTY picker and `best` auto-selection.
-  - **Paseo Desktop Plugin (`plugin/`)** with Settings, Global Screen, Workspace Panel, and Command Center integration.
-- **Zero hardcoded OAuth secrets in repo:** Auto-discovers installed-app OAuth client credentials from your local `agy` binary on first token refresh and caches them externally at `~/.config/agy-switcher/oauth.json` (`0600`).
+- **Agent Switch (`macos/`):** Native Swift macOS 14+ Menu Bar app supporting both **Antigravity (`agy` CLI)** and **Codex (`codex` CLI)** with 1-click switching, `Switch Best`, `Save Active`, and native browser PKCE `Add Account`.
+- **CLI (`agy-switcher` / `agys`):** Interactive TTY picker and `best` auto-selection for `agy`.
+- **Paseo Desktop Plugin (`plugin/`):** Settings, Global Screen, Workspace Panel, and Command Center integration.
+- **Zero plaintext refresh tokens in repo:** Saved profiles live inside **macOS Keychain** (`gemini:antigravity-profile:<alias>` and `codex-switcher:codex-profile:<alias>`), never inside this repository.
+- **Zero hardcoded OAuth secrets in repo:** Auto-discovers installed-app Google OAuth client credentials from your local `agy` binary on first token refresh and caches them externally at `~/.config/agy-switcher/oauth.json` (`0600`).
+
+---
+
+## Agent Switch (macOS Menu Bar App)
+
+`macos/` contains **Agent Switch**, a 100% native SwiftUI + AppKit Menu Bar app (`LSUIElement`, hidden from Dock) built on the shared 2-way Keychain contract ([docs/KEYCHAIN_CONTRACT.md](docs/KEYCHAIN_CONTRACT.md)):
+
+- **CLI-only scope (safe alongside Desktop IDEs):** Switching in **Antigravity** updates `agy` CLI (`gemini:antigravity`, `~/.gemini/jetski-standalone-oauth-token`, `~/.gemini/antigravity-cli/antigravity-oauth-token`) without touching Antigravity Desktop's own session, so your Desktop app and Terminal CLI can stay on separate Google accounts. Switching in **Codex** updates `~/.codex/auth.json` (`0600`). Neither action kills running CLI or IDE processes.
+- **Antigravity (`agy`) Quota:** Displays **Gemini (5h)** and **Gemini (Weekly)** windows via isolated `agy usage --json` (sanitized environment, zero mutation to Keychain or `~/.gemini`), with graceful Cloud Code HTTP fallback.
+- **Codex (`codex`) Quota & API Keys:** Decodes `id_token` JWT (`email`, `plan`), queries 5-hour and 7-day rolling limits via OpenAI usage API, automatically persists rotated OAuth refresh tokens back to Keychain (and `~/.codex/auth.json` when active), and supports `OPENAI_API_KEY` profiles as a fallback tier.
+- **On-demand refresh:** Refreshes quotas only when opening the Menu Bar popover or clicking **Refresh** (no background polling or automatic switching).
+- **Onboarding & Utilities:** Both **Save Active** and **Add Account** (native loopback PKCE browser sign-in for both providers + API Key input for Codex), **Launch at Login**, customizable **Global Hotkey** (`⌘⇧A` default), and **Diagnostics**.
+
+### Build & Run Agent Switch
+
+```bash
+# Run Swift unit tests (18 hermetic tests)
+swift test --package-path macos
+
+# Build Agent Switch.app and Agent-Switch.dmg
+chmod +x macos/scripts/build-app.sh
+./macos/scripts/build-app.sh --dmg
+
+# Launch directly or install to /Applications
+open "macos/dist/Agent Switch.app"
+cp -R "macos/dist/Agent Switch.app" /Applications/
+```
 
 ---
 
 ## Requirements
 
-- **macOS** (uses `/usr/bin/security` for Keychain operations)
-- **Node.js >= 22.18** (native TypeScript execution; tested on Node 24)
-- **Antigravity CLI (`agy`)** installed locally
+- **macOS 14+** (uses `/usr/bin/security` for Keychain operations)
+- **Xcode / Swift 5.10+** (only needed to build **Agent Switch** from source)
+- **Node.js >= 22.18** (native TypeScript execution for CLI & tests; tested on Node 24)
+- **Antigravity CLI (`agy`)** installed locally *(and optionally **Codex CLI (`codex`)**)*
 - *(Optional)* **Paseo Desktop >= 0.13.0** for the Paseo plugin
 
 ---
 
-## Installation
+## CLI Installation
 
 ```bash
 git clone https://github.com/daymanondev/agy-switcher.git
@@ -43,7 +70,7 @@ This exposes both `agy-switcher` and the short alias `agys` on your `PATH`.
 
 ---
 
-## Quick Start
+## CLI Quick Start (`agy`)
 
 Save each Google account **once**:
 
@@ -55,11 +82,11 @@ agy-switcher save pro1
 agy-switcher save pro2
 ```
 
-After onboarding, you never need `/logout` to switch between saved accounts:
+After onboarding, switch between saved accounts without `/logout`:
 
 ```bash
 agy-switcher ls       # Inspect all accounts, tiers, 5h & weekly quotas, and reset times
-agy-switcher use pro2 # Switch active Keychain session & sync fallback file
+agy-switcher use pro2 # Switch active Keychain session & sync fallback files
 agy-switcher best     # Automatically switch to the account with the highest available quota
 agy-switcher          # Launch interactive TTY picker
 ```
@@ -91,11 +118,9 @@ pro2         nick2@gmail.com          g1-pro-tier     [█████] 100% (re
 
 ### Best-Account Scoring
 
-`best` ranks profiles using a composite score `[0..105]`:
-
-- **Weights:** `50%` Claude/GPT 5h remaining + `30%` Claude/GPT Weekly remaining + `20%` Gemini remaining + `+5` paid-tier bonus.
-- **Hard bottleneck gate:** Any profile with `< 5%` remaining in its 5-hour window is multiplied by `0.10x` to force failover away from nearly exhausted accounts.
-- **Tie-breaking:** Profiles within `2.0` points break ties by earliest bottleneck reset time, then currently active profile.
+- **CLI / Paseo (`agy`):** `50%` Claude/GPT 5h + `30%` Claude/GPT Weekly + `20%` Gemini + `+5` paid-tier bonus, with a `0.10x` bottleneck gate when 5h `< 5%` and tie-breaking by earliest bottleneck reset time, then active profile.
+- **Agent Switch (`Antigravity` tab):** `60%` Gemini 5h + `40%` Gemini Weekly + `+5` paid-tier bonus, with `0.10x` bottleneck gate when 5h or Weekly `< 5%`.
+- **Agent Switch (`Codex` tab):** `60%` 5h + `40%` Weekly + `+5` paid-tier bonus (`Plus`/`Pro`/`Team`/`Enterprise`/`Business`), `0.10x` bottleneck gate when 5h `< 5%`, and `15.0` fallback score for `OPENAI_API_KEY` profiles.
 
 ---
 
@@ -125,12 +150,17 @@ Do not manually copy or hot-patch files into `~/.paseo/plugins/` while Paseo is 
 
 ## How It Works & Security Model
 
+Full specification: [docs/KEYCHAIN_CONTRACT.md](docs/KEYCHAIN_CONTRACT.md).
+
 1. **Keychain Storage:** Uses macOS `/usr/bin/security` with `go-keyring-base64:<base64(JSON)>` payloads:
-   - Active slot: `service="gemini"`, `account="antigravity"`
-   - Saved slots: `service="gemini"`, `account="antigravity-profile:<alias>"`
-2. **Fallback Sync:** Switching atomically writes `~/.gemini/jetski-standalone-oauth-token` via temp-file + `chmod 0600` + `rename` so `agy` fallback reads stay aligned.
-3. **In-Memory Token Refresh:** When checking quotas for inactive profiles, expired `access_token`s are refreshed in memory without overwriting the active Keychain slot or modifying saved profile entries.
-4. **OAuth Client Discovery:** No OAuth `client_secret` or personal credentials are stored in this repository. Credentials are resolved in order:
+   - Antigravity active slot: `service="gemini"`, `account="antigravity"`
+   - Antigravity saved slots: `service="gemini"`, `account="antigravity-profile:<alias>"`
+   - Codex saved slots: `service="codex-switcher"`, `account="codex-profile:<alias>"`
+2. **Atomic File Sync (`0600`):**
+   - Antigravity switches write `~/.gemini/jetski-standalone-oauth-token` (and `~/.gemini/antigravity-cli/antigravity-oauth-token` in Agent Switch) via temp-file + `chmod 0600` + `rename`.
+   - Codex switches write `~/.codex/auth.json` via temp-file + `chmod 0600` + `rename`.
+3. **Token Refresh Safety:** Antigravity refreshes expired `access_token`s in memory only during read-only quota checks. Codex persists rotated OpenAI `refresh_token`s back to Keychain (and `~/.codex/auth.json` if active) so saved profiles stay valid.
+4. **OAuth Client Discovery:** No OAuth `client_secret` or personal credentials are stored in this repository. Antigravity credentials are resolved in order:
    1. `AGY_OAUTH_CLIENT_ID` & `AGY_OAUTH_CLIENT_SECRET` env vars
    2. `~/.config/agy-switcher/oauth.json` (`0600`, outside the repo)
    3. Auto-extraction from the locally installed `agy` binary (`AGY_BIN` or `PATH` / `~/.local/bin/agy`)
@@ -139,12 +169,16 @@ Do not manually copy or hot-patch files into `~/.paseo/plugins/` while Paseo is 
 
 | Variable | Purpose |
 | --- | --- |
-| `AGY_BIN` | Override path to the `agy` binary for OAuth client discovery |
+| `AGY_BIN` | Override path to the `agy` binary for OAuth client discovery & isolated usage checks |
 | `AGY_OAUTH_CLIENT_ID` | Override Google OAuth client ID |
 | `AGY_OAUTH_CLIENT_SECRET` | Override Google OAuth client secret |
 | `AGY_SECURITY_BIN` | Override `/usr/bin/security` path (useful in tests) |
 | `AGY_API_BASE_URL` | Override Cloud Code Assist base URL (default `https://daily-cloudcode-pa.googleapis.com`) |
+| `AGY_USER_AGENT` | Override Cloud Code Assist `User-Agent` header |
 | `AGY_TOKEN_URL` | Override Google OAuth2 token endpoint (default `https://oauth2.googleapis.com/token`) |
+| `CODEX_OAUTH_CLIENT_ID` | Override OpenAI Codex OAuth client ID |
+| `CODEX_TOKEN_URL` | Override OpenAI OAuth token endpoint |
+| `CODEX_USAGE_URL` | Override Codex usage endpoint |
 
 ---
 
@@ -153,6 +187,17 @@ Do not manually copy or hot-patch files into `~/.paseo/plugins/` while Paseo is 
 ```text
 agy-switcher/
 ├── bin/agy-switcher.mjs      # CLI executable entrypoint
+├── docs/
+│   └── KEYCHAIN_CONTRACT.md  # Shared 2-way Keychain & file storage specification
+├── macos/                    # Native Swift macOS 14+ Menu Bar app ("Agent Switch")
+│   ├── Package.swift
+│   ├── Sources/
+│   │   ├── AgentSwitchCore/  # Keychain, atomic sync, PKCE loopback OAuth, Antigravity & Codex providers
+│   │   └── AgentSwitchApp/   # SwiftUI Menu Bar popover, Settings, Global Hotkey, Launch at Login
+│   ├── Tests/
+│   │   └── AgentSwitchCoreTests/
+│   └── scripts/
+│       └── build-app.sh      # Release .app + .dmg packager
 ├── src/
 │   ├── core/                 # Keychain, fallback sync, OAuth refresh, Cloud Code client, quota normalizer, scorer
 │   └── cli/                  # CLI parser, commands, quota table formatter, TTY picker
@@ -172,12 +217,17 @@ agy-switcher/
 ### Verification Commands
 
 ```bash
+# macOS Native App (Swift)
+swift test --package-path macos
+./macos/scripts/build-app.sh --dmg
+
+# CLI & Paseo Plugin (Node/TypeScript)
 npm run sync:plugin-core        # Sync src/core/ into plugin/server/core/
 npm run sync:plugin-core:check  # Verify zero drift between src/core/ and plugin/server/core/
 npm run typecheck               # Run tsc --noEmit
 npm run check:bundle            # Build & validate Hermes client + CJS server bundles from git-tracked files
 npm test                        # Run all unit, plugin, and 4-tier E2E tests (mocked Keychain & API)
-npm run check                   # Run all of the above
+npm run check                   # Run all Node/TS checks above
 node test/run-e2e.mjs           # Print the 4-tier E2E summary matrix
 ```
 
@@ -185,4 +235,4 @@ node test/run-e2e.mjs           # Print the 4-tier E2E summary matrix
 
 ## Disclaimer
 
-`agy-switcher` interacts with macOS Keychain and Google Cloud Code Assist internal endpoints used by the Antigravity CLI. Internal API payloads may change across Antigravity releases. This project is not affiliated with or endorsed by Google.
+`agy-switcher` and **Agent Switch** interact with macOS Keychain, `~/.codex/auth.json`, and internal endpoints used by the Google Antigravity CLI and OpenAI Codex CLI. Internal API payloads may change across CLI releases. This project is not affiliated with or endorsed by Google or OpenAI.
