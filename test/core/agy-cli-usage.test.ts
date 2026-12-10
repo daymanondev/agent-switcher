@@ -47,11 +47,22 @@ describe('Agy CLI Usage Runner (Unit Tests)', () => {
     const viaPath = findAgyBinaryPath(undefined, { PATH: binDir });
     assert.equal(viaPath, fakeAgy);
 
-    const missing = findAgyBinaryPath('/nonexistent/path/to/agy', {
-      AGY_BIN: '/nonexistent/agy-env',
-      PATH: tempDir,
-    });
-    assert.equal(typeof missing === 'string' || missing === null, true);
+    const missing = findAgyBinaryPath(
+      '/nonexistent/path/to/agy',
+      {
+        AGY_BIN: '/nonexistent/agy-env',
+        PATH: tempDir,
+      },
+      []
+    );
+    assert.equal(missing, null);
+
+    const missingWithFallback = findAgyBinaryPath(
+      undefined,
+      { PATH: tempDir },
+      [path.join(tempDir, 'missing-agy')]
+    );
+    assert.equal(missingWithFallback, null);
   });
 
   it('buildSanitizedEnv retains only allowlist keys plus HOME and AGY_CLI_FORCE_FILE_TOKEN_STORAGE', () => {

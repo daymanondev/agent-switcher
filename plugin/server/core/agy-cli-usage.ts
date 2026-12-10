@@ -72,7 +72,13 @@ function isExistingFile(filePath: string): boolean {
 
 export function findAgyBinaryPath(
   explicitPath?: string,
-  baseEnv: NodeJS.ProcessEnv = process.env
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  fallbackPaths: string[] = [
+    path.join(os.homedir(), '.local', 'bin', 'agy'),
+    '/opt/homebrew/bin/agy',
+    '/usr/local/bin/agy',
+    '/usr/bin/agy',
+  ]
 ): string | null {
   if (explicitPath && isExistingFile(explicitPath)) {
     return explicitPath;
@@ -91,10 +97,7 @@ export function findAgyBinaryPath(
     }
   }
 
-  candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy'));
-  candidates.push('/opt/homebrew/bin/agy');
-  candidates.push('/usr/local/bin/agy');
-  candidates.push('/usr/bin/agy');
+  candidates.push(...fallbackPaths);
 
   for (const candidate of candidates) {
     if (isExistingFile(candidate)) {
