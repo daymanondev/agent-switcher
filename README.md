@@ -176,7 +176,7 @@ Full specification: [docs/KEYCHAIN_CONTRACT.md](docs/KEYCHAIN_CONTRACT.md).
 
 ---
 
-## Development & CI
+## Development
 
 ```bash
 # macOS Native App (Swift)
@@ -191,9 +191,6 @@ npm run check:bundle            # Build & validate Hermes client + CJS server bu
 npm test                        # Run all unit, CLI, plugin, and 4-tier E2E tests
 npm run check                   # Run all Node/TS checks above
 ```
-
-- **GitHub Actions CI (`.github/workflows/ci.yml`):** Runs `npm run check`, `swift test --package-path macos`, and `./macos/scripts/build-app.sh` on every push/PR to `main`.
-- **GitHub Actions Release (`.github/workflows/release.yml`):** Tags `v*` build `Agent-Switch.dmg`, generate `Agent-Switch.dmg.sha256`, and publish GitHub Releases automatically.
 
 ---
 
