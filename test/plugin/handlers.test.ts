@@ -12,6 +12,7 @@ import {
   PRIMARY_ACCOUNT,
   PROFILE_ACCOUNT_PREFIX,
   ProfileService,
+  CodexService,
   encodeKeyringPayload,
   type AntigravityPayload,
   type IKeychainService,
@@ -227,8 +228,67 @@ describe('Paseo Plugin Manifest, Contributions & Handlers', () => {
       'panel:agy-switcher-panel',
       'cmd:agy-switcher-open',
       'cmd:agy-switcher-switch-best',
+      'cmd:agy-switcher-codex-switch-best',
     ]);
     cleanup();
+  });
+
+  it('supports codex provider RPC actions (saveCurrent, list, switchProfile, switchBest, remove)', async () => {
+    const authPath = path.join(tmpDir, 'auth.json');
+    const makeJwt = (claims: Record<string, unknown>) =>
+      `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
+
+    const idToken1 = makeJwt({
+      email: 'work@codex.test',
+      'https://api.openai.com/auth': { chatgpt_plan_type: 'plus', chatgpt_account_id: 'acct_1' },
+    });
+    const freshAccess = makeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 });
+
+    await fs.writeFile(
+      authPath,
+      JSON.stringify({
+        auth_mode: 'chatgpt',
+        OPENAI_API_KEY: null,
+        tokens: { id_token: idToken1, access_token: freshAccess, refresh_token: 'rt_1', account_id: 'acct_1' },
+      }),
+      { mode: 0o600 }
+    );
+
+    const codexService = new CodexService({
+      keychain,
+      authFilePath: authPath,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            email: 'work@codex.test',
+            plan_type: 'plus',
+            rate_limit: {
+              allowed: true,
+              limit_reached: false,
+              primary_window: { used_percent: 20, limit_window_seconds: 18000, reset_after_seconds: 3600 },
+              secondary_window: { used_percent: 10, limit_window_seconds: 604800, reset_after_seconds: 86400 },
+            },
+          }),
+          { status: 200 }
+        ),
+    });
+
+    const handlers = createPluginHandlers({ profileService: service, codexService, client });
+    const saved = await handlers.saveCurrent({ provider: 'codex', alias: 'work' });
+    assert.equal(saved.ok, true);
+
+    const listed = await handlers.list({ provider: 'codex', fetchQuota: true });
+    assert.equal(listed.ok, true);
+    if (!listed.ok) throw new Error('expected ok');
+    assert.equal(listed.profiles.length, 1);
+    assert.equal(listed.profiles[0]?.claude5h?.percentage, 80);
+    assert.equal(listed.profiles[0]?.claudeWeekly?.percentage, 90);
+
+    const best = await handlers.switchBest({ provider: 'codex' });
+    assert.equal(best.ok, true);
+
+    const removed = await handlers.remove({ provider: 'codex', alias: 'work' });
+    assert.equal(removed.ok, true);
   });
 
   it('handles list, saveCurrent, switchProfile, switchBest, and remove cleanly', async () => {

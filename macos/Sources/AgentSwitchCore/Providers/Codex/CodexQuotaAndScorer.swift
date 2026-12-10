@@ -46,22 +46,29 @@ public enum CodexQuotaNormalizer {
 
         let rateLimit = usage.rate_limit
         let allowed = rateLimit?.allowed ?? true
-        let limitReached = rateLimit?.limit_reached ?? false
+        let limitReached = (rateLimit?.limit_reached ?? false)
+            || (usage.spend_control?.reached ?? false)
+            || (usage.credits?.overage_limit_reached ?? false)
 
         var notes: [String] = []
         if !allowed || limitReached {
-            notes.append("Codex rate limit reached")
+            notes.append("Codex rate or spend limit reached")
         }
 
-        let primaryWindow = rateLimit?.primary_window.map {
+        var primaryWindow = rateLimit?.primary_window.map {
             makeWindow(id: "codex-5h", defaultLabel: "5-Hour Limit", raw: $0, now: now)
         }
         let secondaryWindow = rateLimit?.secondary_window.map {
             makeWindow(id: "codex-weekly", defaultLabel: "Weekly Limit", raw: $0, now: now)
         }
 
+        // Business / Enterprise credit-based accounts return `rate_limit: null` + `spend_control.individual_limit`
+        if primaryWindow == nil, let spend = usage.spend_control?.individual_limit {
+            primaryWindow = makeSpendWindow(spend, now: now)
+        }
+
         if let p = primaryWindow, p.remainingFraction < 0.05 {
-            notes.append("5-hour rolling quota severely depleted (< 5% remaining)")
+            notes.append("Primary quota severely depleted (< 5% remaining)")
         }
         if let s = secondaryWindow, s.remainingFraction < 0.05 {
             notes.append("Weekly rolling quota severely depleted (< 5% remaining)")
@@ -69,7 +76,8 @@ public enum CodexQuotaNormalizer {
 
         let f5h = primaryWindow?.remainingFraction ?? 0.0
         let fWeek = secondaryWindow?.remainingFraction ?? 0.0
-        let hasQuota = (primaryWindow != nil && f5h > 0) || (secondaryWindow != nil && fWeek > 0)
+        let hasUnlimitedCredits = (usage.credits?.unlimited == true) && !limitReached
+        let hasQuota = (primaryWindow != nil && f5h > 0) || (secondaryWindow != nil && fWeek > 0) || hasUnlimitedCredits
         let isUsable = allowed && !limitReached && hasQuota
 
         let tBonus = isPaidTier ? 5.0 : 0.0
@@ -78,6 +86,8 @@ public enum CodexQuotaNormalizer {
             score = 60.0 * f5h + 40.0 * fWeek + tBonus
         } else if primaryWindow != nil {
             score = 100.0 * f5h + tBonus
+        } else if hasUnlimitedCredits {
+            score = 100.0 + tBonus
         } else {
             score = isUsable ? tBonus : 0.0
         }
@@ -102,6 +112,45 @@ public enum CodexQuotaNormalizer {
             overallScore: roundedScore,
             fetchedAt: now,
             notes: notes
+        )
+    }
+
+    private static func makeSpendWindow(_ spend: CodexSpendLimitRaw, now: Date) -> QuotaWindow {
+        let remainingFraction: Double
+        if let remPct = spend.remaining_percent {
+            remainingFraction = QuotaMath.clampFraction(remPct / 100.0)
+        } else if let usedPct = spend.used_percent {
+            remainingFraction = QuotaMath.clampFraction(1.0 - usedPct / 100.0)
+        } else if let remStr = spend.remaining, let limStr = spend.limit,
+                  let rem = Double(remStr), let lim = Double(limStr), lim > 0 {
+            remainingFraction = QuotaMath.clampFraction(rem / lim)
+        } else {
+            remainingFraction = 0.0
+        }
+
+        let resetDate: Date?
+        if let resetAt = spend.reset_at, resetAt > 0 {
+            resetDate = Date(timeIntervalSince1970: resetAt)
+        } else if let resetAfter = spend.reset_after_seconds, resetAfter > 0 {
+            resetDate = now.addingTimeInterval(TimeInterval(resetAfter))
+        } else {
+            resetDate = nil
+        }
+
+        var label = "Spend Limit"
+        if let remStr = spend.remaining, let limStr = spend.limit,
+           let rem = Double(remStr), let lim = Double(limStr) {
+            label = "Spend Limit (\(Int(rem.rounded()))/\(Int(lim.rounded())))"
+        }
+
+        return QuotaWindow(
+            id: "codex-spend",
+            label: label,
+            remainingFraction: remainingFraction,
+            percentage: QuotaMath.fractionToPercentage(remainingFraction),
+            resetTime: resetDate,
+            humanCountdown: QuotaMath.formatCountdown(resetDate: resetDate, now: now),
+            disabled: false
         )
     }
 

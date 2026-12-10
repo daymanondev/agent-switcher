@@ -7,6 +7,8 @@ public final class ProviderRegistry: @unchecked Sendable {
         let list = providers ?? [
             AntigravityProvider(),
             CodexProvider(),
+            ClaudeProvider(),
+            GeminiCLIProvider(),
         ]
         var map: [ProviderID: any AccountProvider] = [:]
         for p in list {

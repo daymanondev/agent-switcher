@@ -160,6 +160,9 @@ public struct SettingsView: View {
         let oauthConfig = AntigravityOAuthConfig.defaultOAuthConfigURL().path
         let agyFallback = AntigravityProvider.defaultFallbackFileURL().path
         let codexAuth = CodexProvider.defaultAuthFileURL().path
+        let claudeMeta = ClaudeProvider.defaultClaudeJSONURL().path
+        let geminiCreds = GeminiCLIProvider.defaultGeminiDirectoryURL().appendingPathComponent("oauth_creds.json").path
+        let geminiScript = GeminiCLIOAuthService.findOAuth2ScriptURL()?.path ?? "Not detected"
 
         return Form {
             Section("Storage & Paths") {
@@ -170,6 +173,12 @@ public struct SettingsView: View {
                 LabeledContent("Antigravity Usage Source", value: LocalAgyCLIUsageRunner.lastDiagnosticStatus)
                 LabeledContent("Codex Keychain Service", value: CodexProvider.keychainService)
                 LabeledContent("Codex Active Auth File", value: codexAuth)
+                LabeledContent("Claude Keychain Service", value: ClaudeProvider.keychainService)
+                LabeledContent("Claude Active Slot", value: ClaudeProvider.activeKeychainService)
+                LabeledContent("Claude Metadata File", value: claudeMeta)
+                LabeledContent("Gemini CLI Keychain Service", value: GeminiCLIProvider.keychainService)
+                LabeledContent("Gemini CLI Creds File", value: geminiCreds)
+                LabeledContent("Detected Gemini CLI OAuth Script", value: geminiScript)
             }
 
             Section("About") {

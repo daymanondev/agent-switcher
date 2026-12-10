@@ -4,6 +4,7 @@ import type {
   QuotaBucketSummary,
   UnifiedQuotaSummary,
 } from '../core/types.ts';
+import type { CodexProfileWithQuota } from '../core/codex.ts';
 
 export interface ProfileListEntry extends ProfileSummary {
   quota?: UnifiedQuotaSummary;
@@ -148,12 +149,102 @@ export function formatActiveStatus(
   return `${lines.join('\n')}\n`;
 }
 
+export function formatCodexProfileTable(entries: CodexProfileWithQuota[]): string {
+  if (entries.length === 0) {
+    return 'No Codex profiles saved yet. Run `agy-switcher codex save <alias>`.\n';
+  }
+
+  const rows = entries.map((entry) => {
+    const alias = entry.alias;
+    const email = entry.email ?? 'unknown';
+    const plan = entry.quota?.planDisplayName ?? entry.planLabel ?? (entry.quotaError ? 'err' : 'unknown');
+    const primary = entry.quota
+      ? entry.quota.isApiKey
+        ? 'API Key'
+        : formatBucketCell(entry.quota.primary5h ?? entry.quota.spendLimit, { includeStamp: true })
+      : entry.quotaError
+        ? 'unavailable'
+        : '-';
+    const weekly = entry.quota
+      ? entry.quota.isApiKey
+        ? '-'
+        : formatBucketCell(entry.quota.secondaryWeekly, { includeStamp: true })
+      : entry.quotaError
+        ? 'unavailable'
+        : '-';
+    const status = entry.isActive ? '* active' : entry.isExpired ? 'expired' : 'ready';
+    return { alias, email, plan, primary, weekly, status };
+  });
+
+  const w = {
+    alias: Math.max(12, ...rows.map((r) => r.alias.length + 1)),
+    email: Math.max(24, ...rows.map((r) => r.email.length + 1)),
+    plan: Math.max(11, ...rows.map((r) => r.plan.length + 1)),
+    primary: Math.max(26, ...rows.map((r) => r.primary.length + 1)),
+    weekly: Math.max(26, ...rows.map((r) => r.weekly.length + 1)),
+  };
+
+  const header =
+    `${'ALIAS'.padEnd(w.alias)} ` +
+    `${'EMAIL'.padEnd(w.email)} ` +
+    `${'PLAN'.padEnd(w.plan)} ` +
+    `${'5H / SPEND'.padEnd(w.primary)} ` +
+    `${'WEEKLY'.padEnd(w.weekly)} ` +
+    `STATUS`;
+
+  const divider = '-'.repeat(Math.min(130, header.length + 4));
+  const lines = [header, divider];
+
+  for (const r of rows) {
+    lines.push(
+      `${r.alias.padEnd(w.alias)} ` +
+        `${r.email.padEnd(w.email)} ` +
+        `${r.plan.padEnd(w.plan)} ` +
+        `${r.primary.padEnd(w.primary)} ` +
+        `${r.weekly.padEnd(w.weekly)} ` +
+        `${r.status}`
+    );
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
+export function formatCodexActiveStatus(
+  active: { email?: string; matchedAlias?: string; authMode?: string; planLabel?: string } | null,
+  quota?: CodexProfileWithQuota['quota']
+): string {
+  if (!active) {
+    return 'No active Codex session found at `~/.codex/auth.json`.\n';
+  }
+
+  const lines = [
+    `Active account : ${active.email ?? 'unknown'}`,
+    `Saved alias    : ${active.matchedAlias ?? '(unsaved — run `agy-switcher codex save <alias>`)'}`,
+    `Auth mode      : ${active.authMode ?? 'chatgpt'}`,
+  ];
+
+  if (quota) {
+    lines.push(`Plan           : ${quota.planDisplayName}`);
+    if (quota.primary5h) {
+      lines.push(`5h Limit       : ${formatBucketCell(quota.primary5h, { includeStamp: true })}`);
+    }
+    if (quota.spendLimit) {
+      lines.push(`Spend Limit    : ${formatBucketCell(quota.spendLimit, { includeStamp: true })}`);
+    }
+    if (quota.secondaryWeekly) {
+      lines.push(`Weekly Limit   : ${formatBucketCell(quota.secondaryWeekly, { includeStamp: true })}`);
+    }
+  }
+
+  return `${lines.join('\n')}\n`;
+}
+
 /**
  * Returns CLI usage instructions.
  */
 export function formatHelp(): string {
   return [
-    'Usage: agy-switcher [command] [options]',
+    'Usage: agy-switcher [codex] [command] [options]',
     '',
     'Commands:',
     '  save <alias> [--force|-f]   Save active Keychain session as a named profile',
@@ -163,6 +254,15 @@ export function formatHelp(): string {
     '  rm <alias>                  Remove a saved profile from Keychain',
     '  status                      Show active session and live quota summary',
     '  (no command in TTY)         Launch interactive profile picker',
+    '',
+    'Codex Commands (`agy-switcher codex ...`):',
+    '  codex save <alias> [--force]        Save active ~/.codex/auth.json session',
+    '  codex apikey <alias> <sk-...>       Save an OpenAI API key profile',
+    '  codex ls [--json] [--no-quota]      List saved Codex profiles & quotas',
+    '  codex use <alias>                   Switch ~/.codex/auth.json to profile',
+    '  codex best [--dry-run]              Switch to best available Codex profile',
+    '  codex status [--json] [--no-quota]  Show active Codex account & quota',
+    '  codex rm <alias>                    Remove a saved Codex profile',
     '',
     'Options:',
     '  -h, --help                  Show this help message',

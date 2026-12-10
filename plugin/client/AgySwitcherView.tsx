@@ -10,6 +10,7 @@ import {
   profilesSwitch,
   profilesSwitchBest,
   type ProfileItemView,
+  type ProviderKind,
   type QuotaBucketView,
 } from '../shared/rpc.ts';
 import {
@@ -163,12 +164,14 @@ function QuotaMeter({
 
 function ProfileCard({
   theme,
+  provider,
   profile,
   busy,
   onSwitch,
   onRemove,
 }: {
   theme: PluginTheme;
+  provider: ProviderKind;
   profile: ProfileItemView;
   busy: boolean;
   onSwitch: (alias: string) => void;
@@ -245,6 +248,16 @@ function ProfileCard({
         <Text style={labelStyle(theme, 'statusWarning')}>
           Quota unavailable: {profile.quotaError}
         </Text>
+      ) : provider === 'codex' ? (
+        profile.authMode === 'apikey' ? (
+          <Text style={labelStyle(theme)}>Pay-as-you-go OpenAI API Key</Text>
+        ) : (
+          <View style={{ gap: SPACING[1.5] }}>
+            {profile.claude5h ? <QuotaMeter theme={theme} label="5-Hour Limit" bucket={profile.claude5h} /> : null}
+            {profile.spendLimit ? <QuotaMeter theme={theme} label={profile.spendLimit.displayName} bucket={profile.spendLimit} includeStamp /> : null}
+            {profile.claudeWeekly ? <QuotaMeter theme={theme} label="Weekly Limit" bucket={profile.claudeWeekly} includeStamp /> : null}
+          </View>
+        )
       ) : (
         <View style={{ gap: SPACING[1.5] }}>
           <QuotaMeter theme={theme} label="Gemini (5h)" bucket={profile.gemini} />
@@ -264,6 +277,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
   const saveCurrentCall = useRpc(profilesSaveCurrent);
   const removeCall = useRpc(profilesRemove);
 
+  const [provider, setProvider] = useState<ProviderKind>('antigravity');
   const [profiles, setProfiles] = useState<ProfileItemView[]>([]);
   const [activeEmail, setActiveEmail] = useState<string | undefined>(undefined);
   const [loading, setLoading] = useState(true);
@@ -275,7 +289,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
     setLoading(true);
     setError(null);
     try {
-      const res = await listCall({ fetchQuota: true });
+      const res = await listCall({ provider, fetchQuota: true });
       if (!res.ok) {
         setError(res.error);
       } else {
@@ -287,7 +301,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
     } finally {
       setLoading(false);
     }
-  }, [listCall]);
+  }, [listCall, provider]);
 
   useEffect(() => {
     void refresh();
@@ -296,11 +310,11 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
   const handleSwitch = async (alias: string) => {
     setBusy(true);
     try {
-      const res = await switchCall({ alias });
+      const res = await switchCall({ provider, alias });
       if (!res.ok) {
         toast.error(res.error);
       } else {
-        toast.show(`Switched Antigravity account to '${res.activeProfile}'`, { variant: 'success' });
+        toast.show(`Switched ${provider === 'codex' ? 'Codex' : 'Antigravity'} account to '${res.activeProfile}'`, { variant: 'success' });
         await refresh();
       }
     } finally {
@@ -311,7 +325,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
   const handleSwitchBest = async () => {
     setBusy(true);
     try {
-      const res = await switchBestCall({});
+      const res = await switchBestCall({ provider });
       if (!res.ok) {
         toast.error(res.error);
       } else {
@@ -333,7 +347,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
     }
     setBusy(true);
     try {
-      const res = await saveCurrentCall({ alias: clean });
+      const res = await saveCurrentCall({ provider, alias: clean });
       if (!res.ok) {
         toast.error(res.error);
       } else {
@@ -349,7 +363,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
   const handleRemove = async (alias: string) => {
     setBusy(true);
     try {
-      const res = await removeCall({ alias });
+      const res = await removeCall({ provider, alias });
       if (!res.ok) {
         toast.error(res.error);
       } else {
@@ -367,14 +381,28 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: SPACING[2] }}>
           <View style={{ gap: 2 }}>
             <Text style={{ fontSize: 16, lineHeight: 22, fontWeight: '700', color: theme.colors.foreground }}>
-              Antigravity Accounts
+              {provider === 'codex' ? 'Codex Accounts' : 'Antigravity Accounts'}
             </Text>
             <Text style={labelStyle(theme)}>
-              Active Keychain: {activeEmail ?? 'not logged in'}
+              Active {provider === 'codex' ? 'Codex' : 'Keychain'}: {activeEmail ?? 'not logged in'}
             </Text>
           </View>
 
           <View style={{ flexDirection: 'row', gap: SPACING[2] }}>
+            <ActionButton
+              theme={theme}
+              label="Antigravity"
+              variant={provider === 'antigravity' ? 'primary' : 'secondary'}
+              disabled={busy}
+              onPress={() => setProvider('antigravity')}
+            />
+            <ActionButton
+              theme={theme}
+              label="Codex"
+              variant={provider === 'codex' ? 'primary' : 'secondary'}
+              disabled={busy}
+              onPress={() => setProvider('codex')}
+            />
             <ActionButton
               theme={theme}
               label="Refresh"
@@ -403,7 +431,9 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
           }}
         >
           <Text style={labelStyle(theme)}>
-            Applies to new `agy` sessions and newly spawned Antigravity agents in Paseo.
+            {provider === 'codex'
+              ? 'Applies to new `codex` CLI sessions and newly spawned Codex agents in Paseo.'
+              : 'Applies to new `agy` sessions and newly spawned Antigravity agents in Paseo.'}
           </Text>
         </View>
 
@@ -455,7 +485,9 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
             }}
           >
             <Text style={labelStyle(theme)}>
-              No saved profiles yet. Log into `agy` and save your first profile above or via `agy-switcher save pro1`.
+              {provider === 'codex'
+                ? 'No saved Codex profiles yet. Log into `codex` and save above or via `agy-switcher codex save work`.'
+                : 'No saved profiles yet. Log into `agy` and save your first profile above or via `agy-switcher save pro1`.'}
             </Text>
           </View>
         ) : (
@@ -464,6 +496,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
               <ProfileCard
                 key={profile.alias}
                 theme={theme}
+                provider={provider}
                 profile={profile}
                 busy={busy}
                 onSwitch={(alias) => void handleSwitch(alias)}

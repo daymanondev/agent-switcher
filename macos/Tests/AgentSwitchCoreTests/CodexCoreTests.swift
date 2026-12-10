@@ -78,6 +78,40 @@ final class CodexCoreTests: XCTestCase {
         XCTAssertTrue(apiKeyQuota.isApiKey)
     }
 
+    func testCodexBusinessSpendControlNormalization() throws {
+        let now = Date(timeIntervalSince1970: 1_797_000_000)
+        let json = """
+        {
+          "plan_type": "business",
+          "rate_limit": null,
+          "spend_control": {
+            "reached": false,
+            "individual_limit": {
+              "unit": "credit",
+              "limit": "16000",
+              "used": "8735.5",
+              "remaining": "7264.5",
+              "used_percent": 55,
+              "remaining_percent": 45,
+              "reset_after_seconds": 86400
+            }
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(CodexUsageResponse.self, from: Data(json.utf8))
+        let quota = CodexQuotaNormalizer.normalize(usage: decoded, fallbackPlan: "business", now: now)
+
+        XCTAssertEqual(quota.tierDisplayName, "Business")
+        XCTAssertTrue(quota.isPaidTier)
+        XCTAssertTrue(quota.isUsable)
+        XCTAssertEqual(quota.primaryWindow?.id, "codex-spend")
+        XCTAssertEqual(quota.primaryWindow?.label, "Spend Limit (7265/16000)")
+        XCTAssertEqual(quota.primaryWindow?.percentage, 45)
+        XCTAssertEqual(quota.primaryWindow?.humanCountdown, "1d 0h")
+        // 100 * 0.45 + 5 = 50.0
+        XCTAssertEqual(quota.overallScore, 50.0, accuracy: 0.01)
+    }
+
     func testCodexProviderSaveSwitchAndRefreshTokenRotationPersistence() async throws {
         let tempDir = try TestFixtures.tempDirectory(prefix: "codex-provider")
         defer { try? FileManager.default.removeItem(at: tempDir) }

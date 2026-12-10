@@ -1,9 +1,12 @@
 import { ProfileService } from '../core/profile.ts';
 import { CloudCodeClient } from '../core/client.ts';
+import { CodexService } from '../core/codex.ts';
 import { rankProfiles } from '../core/scorer.ts';
 import type { ProfileWithQuota } from '../core/types.ts';
 import {
   formatActiveStatus,
+  formatCodexActiveStatus,
+  formatCodexProfileTable,
   formatHelp,
   formatProfileTable,
   type ProfileListEntry,
@@ -33,6 +36,7 @@ export interface CliIo {
 
 export interface CliDependencies {
   profileService?: ProfileService;
+  codexService?: CodexService;
   client?: CloudCodeClient;
   io?: CliIo;
   picker?: (entries: ProfileListEntry[]) => Promise<PickerResult>;
@@ -154,6 +158,15 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
     }
 
     switch (parsed.command) {
+      case 'codex':
+        return runCodexCli(
+          parsed.positionals,
+          parsed.flags,
+          deps?.codexService ?? new CodexService(),
+          io,
+          deps?.picker
+        );
+
       case 'save': {
         const alias = parsed.positionals[0];
         if (!alias) {
@@ -289,4 +302,155 @@ async function runBestCommand(
       `Switched active profile to '${top.alias}'\n`
   );
   return 0;
+}
+
+async function runCodexCli(
+  positionals: string[],
+  flags: ParsedCliArgs['flags'],
+  codex: CodexService,
+  io: CliIo,
+  customPicker?: (entries: ProfileListEntry[]) => Promise<PickerResult>
+): Promise<number> {
+  const [subcommand, ...rest] = positionals;
+
+  if (!subcommand) {
+    if (!io.isTTY) {
+      const entries = flags.noQuota ? await codex.listProfiles() : await codex.listProfilesWithQuota();
+      io.stdout(flags.json ? `${JSON.stringify(entries, null, 2)}\n` : formatCodexProfileTable(entries));
+      return 0;
+    }
+
+    const entries = flags.noQuota ? await codex.listProfiles() : await codex.listProfilesWithQuota();
+    if (entries.length === 0) {
+      io.stdout(formatCodexProfileTable(entries));
+      return 0;
+    }
+    const pickerEntries: ProfileListEntry[] = entries.map((e) => ({
+      alias: e.alias,
+      email: e.email,
+      isActive: e.isActive,
+      tier: e.planLabel,
+      isExpired: e.isExpired,
+      quotaError: 'quotaError' in e ? (e as { quotaError?: string }).quotaError : undefined,
+    }));
+    const pick = customPicker ?? ((list) => pickProfileInteractive(list));
+    const choice = await pick(pickerEntries);
+    if (choice.action === 'cancel') return 0;
+    if (choice.action === 'best') {
+      const res = await codex.useBestProfile();
+      io.stdout(
+        `Selected '${res.profile.alias}' as best Codex profile (score: ${res.score.toFixed(1)})\n` +
+          `Switched active Codex profile to '${res.profile.alias}'\n`
+      );
+      return 0;
+    }
+    await codex.useProfile(choice.alias);
+    io.stdout(`Switched active Codex profile to '${choice.alias}'\n`);
+    return 0;
+  }
+
+  switch (subcommand) {
+    case 'save': {
+      const alias = rest[0];
+      if (!alias) {
+        io.stderr('Error: missing required argument: alias\n');
+        return 1;
+      }
+      const saved = await codex.saveProfile(alias, { force: flags.force });
+      const suffix = saved.email ? ` (${saved.email})` : '';
+      io.stdout(`Saved active Codex profile as '${saved.alias}'${suffix}\n`);
+      return 0;
+    }
+
+    case 'apikey': {
+      const [alias, apiKey] = rest;
+      if (!alias || !apiKey) {
+        io.stderr('Error: usage: agy-switcher codex apikey <alias> <api-key>\n');
+        return 1;
+      }
+      const saved = await codex.saveApiKeyProfile(alias, apiKey, { force: flags.force });
+      io.stdout(`Saved Codex API key profile as '${saved.alias}'\n`);
+      return 0;
+    }
+
+    case 'ls':
+    case 'list': {
+      const entries = flags.noQuota ? await codex.listProfiles() : await codex.listProfilesWithQuota();
+      if (flags.json) {
+        io.stdout(`${JSON.stringify(entries, null, 2)}\n`);
+      } else {
+        io.stdout(formatCodexProfileTable(entries));
+      }
+      return 0;
+    }
+
+    case 'use':
+    case 'switch': {
+      const alias = rest[0];
+      if (!alias) {
+        io.stderr('Error: missing required argument: alias\n');
+        return 1;
+      }
+      await codex.useProfile(alias);
+      io.stdout(`Switched active Codex profile to '${alias}'\n`);
+      return 0;
+    }
+
+    case 'best': {
+      const best = await codex.getBestProfile();
+      if (!best) {
+        io.stderr('Error: No Codex profiles available to select\n');
+        return 1;
+      }
+      const score = best.quota?.overallScore ?? 0;
+      if (flags.dryRun) {
+        io.stdout(`Selected '${best.alias}' as best Codex profile (score: ${score.toFixed(1)}) [dry-run]\n`);
+        return 0;
+      }
+      await codex.useProfile(best.alias);
+      io.stdout(
+        `Selected '${best.alias}' as best Codex profile (score: ${score.toFixed(1)})\n` +
+          `Switched active Codex profile to '${best.alias}'\n`
+      );
+      return 0;
+    }
+
+    case 'rm':
+    case 'remove': {
+      const alias = rest[0];
+      if (!alias) {
+        io.stderr('Error: missing required argument: alias\n');
+        return 1;
+      }
+      const deleted = await codex.deleteProfile(alias);
+      if (!deleted) {
+        io.stderr(`Error: Codex profile '${alias}' not found in Keychain\n`);
+        return 1;
+      }
+      io.stdout(`Removed Codex profile '${alias}'\n`);
+      return 0;
+    }
+
+    case 'status': {
+      const active = await codex.getActiveSession();
+      if (!active) {
+        io.stdout(formatCodexActiveStatus(null));
+        return 0;
+      }
+      let quota;
+      if (active.matchedAlias && !flags.noQuota) {
+        quota = await codex.getProfileQuota(active.matchedAlias, true).catch(() => undefined);
+      }
+      if (flags.json) {
+        io.stdout(`${JSON.stringify({ ...active, quota }, null, 2)}\n`);
+      } else {
+        io.stdout(formatCodexActiveStatus(active, quota));
+      }
+      return 0;
+    }
+
+    default:
+      io.stderr(`Error: unknown codex command '${subcommand}'\n`);
+      return 1;
+  }
 }

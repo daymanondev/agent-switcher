@@ -25,18 +25,18 @@ export default function contribute(client: PluginClientContext) {
   const cleanups = [
     client.addSettingsScreen({
       id: SCREEN_ID,
-      title: 'Antigravity Accounts',
+      title: 'Agent Accounts',
       icon: 'Users',
       Component: SettingsEntry,
     }),
     client.addScreen({
       id: SCREEN_ID,
-      title: 'Antigravity Accounts',
+      title: 'Agent Accounts',
       Component: ScreenEntry,
     }),
     client.addWorkspacePanel({
       id: PANEL_ID,
-      title: 'Antigravity',
+      title: 'Agent Switch',
       icon: 'Users',
       locations: ['workspace', 'explorer'],
       Component: WorkspacePanelEntry,
@@ -58,7 +58,18 @@ export default function contribute(client: PluginClientContext) {
       keywords: ['antigravity', 'agy', 'best', 'quota', 'switch', 'failover'],
       context: 'global',
       async onSelect({ rpc, openScreen }) {
-        await rpc(profilesSwitchBest, {});
+        await rpc(profilesSwitchBest, { provider: 'antigravity' });
+        openScreen({ screenId: SCREEN_ID });
+      },
+    }),
+    client.addCommandCenterItem({
+      id: 'agy-switcher-codex-switch-best',
+      title: 'Codex: Switch to Best Quota Account',
+      icon: 'Sparkles',
+      keywords: ['codex', 'openai', 'best', 'quota', 'switch', 'failover'],
+      context: 'global',
+      async onSelect({ rpc, openScreen }) {
+        await rpc(profilesSwitchBest, { provider: 'codex' });
         openScreen({ screenId: SCREEN_ID });
       },
     }),

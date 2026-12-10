@@ -17,7 +17,7 @@ export default function contribute(server: PluginServerContext) {
 
   server.handle(profilesList, (input) => handlers.list(input));
   server.handle(profilesSwitch, (input) => handlers.switchProfile(input));
-  server.handle(profilesSwitchBest, () => handlers.switchBest());
+  server.handle(profilesSwitchBest, (input) => handlers.switchBest(input));
   server.handle(profilesSaveCurrent, (input) => handlers.saveCurrent(input));
   server.handle(profilesRemove, (input) => handlers.remove(input));
 

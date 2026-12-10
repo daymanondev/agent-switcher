@@ -1,6 +1,9 @@
 import { defineRpc } from '@getpaseo/plugin';
 import { z } from 'zod';
 
+export const ProviderKindSchema = z.enum(['antigravity', 'codex']);
+export type ProviderKind = z.infer<typeof ProviderKindSchema>;
+
 export const QuotaBucketViewSchema = z.object({
   bucketId: z.string(),
   displayName: z.string(),
@@ -27,6 +30,8 @@ export const ProfileItemViewSchema = z.object({
   gemini: QuotaBucketViewSchema.optional(),
   claude5h: QuotaBucketViewSchema.optional(),
   claudeWeekly: QuotaBucketViewSchema.optional(),
+  spendLimit: QuotaBucketViewSchema.optional(),
+  authMode: z.string().optional(),
   quotaError: z.string().optional(),
   fetchedAt: z.string().optional(),
 });
@@ -41,6 +46,7 @@ export const FailureSchema = z.object({
 export const profilesList = defineRpc({
   name: 'agy.profiles.list',
   input: z.object({
+    provider: ProviderKindSchema.optional(),
     fetchQuota: z.boolean().optional(),
   }),
   output: z.union([
@@ -56,6 +62,7 @@ export const profilesList = defineRpc({
 export const profilesSwitch = defineRpc({
   name: 'agy.profiles.switch',
   input: z.object({
+    provider: ProviderKindSchema.optional(),
     alias: z.string(),
   }),
   output: z.union([
@@ -70,7 +77,9 @@ export const profilesSwitch = defineRpc({
 
 export const profilesSwitchBest = defineRpc({
   name: 'agy.profiles.switch_best',
-  input: z.object({}),
+  input: z.object({
+    provider: ProviderKindSchema.optional(),
+  }),
   output: z.union([
     z.object({
       ok: z.literal(true),
@@ -85,6 +94,7 @@ export const profilesSwitchBest = defineRpc({
 export const profilesSaveCurrent = defineRpc({
   name: 'agy.profiles.save_current',
   input: z.object({
+    provider: ProviderKindSchema.optional(),
     alias: z.string(),
     force: z.boolean().optional(),
   }),
@@ -101,6 +111,7 @@ export const profilesSaveCurrent = defineRpc({
 export const profilesRemove = defineRpc({
   name: 'agy.profiles.remove',
   input: z.object({
+    provider: ProviderKindSchema.optional(),
     alias: z.string(),
   }),
   output: z.union([

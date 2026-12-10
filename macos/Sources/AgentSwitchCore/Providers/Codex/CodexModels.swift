@@ -145,10 +145,52 @@ public struct CodexRateLimitRaw: Codable, Sendable {
     public let secondary_window: CodexUsageWindowRaw?
 }
 
+public struct CodexSpendLimitRaw: Codable, Sendable {
+    public let unit: String?
+    public let limit: String?
+    public let used: String?
+    public let remaining: String?
+    public let used_percent: Double?
+    public let remaining_percent: Double?
+    public let reset_after_seconds: Int?
+    public let reset_at: TimeInterval?
+}
+
+public struct CodexSpendControlRaw: Codable, Sendable {
+    public let reached: Bool?
+    public let individual_limit: CodexSpendLimitRaw?
+}
+
+public struct CodexCreditsRaw: Codable, Sendable {
+    public let has_credits: Bool?
+    public let unlimited: Bool?
+    public let overage_limit_reached: Bool?
+}
+
 public struct CodexUsageResponse: Codable, Sendable {
     public let user_id: String?
     public let account_id: String?
     public let email: String?
     public let plan_type: String?
     public let rate_limit: CodexRateLimitRaw?
+    public let spend_control: CodexSpendControlRaw?
+    public let credits: CodexCreditsRaw?
+
+    public init(
+        user_id: String? = nil,
+        account_id: String? = nil,
+        email: String? = nil,
+        plan_type: String? = nil,
+        rate_limit: CodexRateLimitRaw? = nil,
+        spend_control: CodexSpendControlRaw? = nil,
+        credits: CodexCreditsRaw? = nil
+    ) {
+        self.user_id = user_id
+        self.account_id = account_id
+        self.email = email
+        self.plan_type = plan_type
+        self.rate_limit = rate_limit
+        self.spend_control = spend_control
+        self.credits = credits
+    }
 }

@@ -4,6 +4,8 @@ import Foundation
 public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
     case antigravity
     case codex
+    case claude
+    case gemini
 
     public var id: String { rawValue }
 
@@ -11,6 +13,8 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .antigravity: return "Antigravity"
         case .codex: return "Codex"
+        case .claude: return "Claude"
+        case .gemini: return "Gemini CLI"
         }
     }
 
@@ -18,6 +22,8 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .antigravity: return "agy"
         case .codex: return "codex"
+        case .claude: return "claude"
+        case .gemini: return "gemini"
         }
     }
 
@@ -25,6 +31,8 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .antigravity: return "sparkles"
         case .codex: return "terminal"
+        case .claude: return "brain.head.profile"
+        case .gemini: return "diamond"
         }
     }
 
@@ -32,6 +40,8 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .antigravity: return "gemini"
         case .codex: return "codex-switcher"
+        case .claude: return "claude-switcher"
+        case .gemini: return "gemini-cli-switcher"
         }
     }
 }

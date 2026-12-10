@@ -100,3 +100,64 @@ Matches OpenAI Codex CLI's `~/.codex/auth.json` format verbatim:
   2. `tokens.account_id` + decoded JWT `email` (handles rotated refresh tokens), OR
   3. `OPENAI_API_KEY` (for API-key profiles).
 - **Refresh-Token Rotation Persistence:** OpenAI rotates `refresh_token` on `/oauth/token` refresh (`refresh_token` is single-use or rolling). Whenever a refresh succeeds during quota checks or token renewal, the updated `CodexAuthPayload` MUST be persisted back to `codex-switcher:codex-profile:<alias>`, and if that profile is currently active, atomically synced to `~/.codex/auth.json` (`0600`).
+
+---
+
+## 4. Claude Code (`claude`)
+
+- **Keychain Service (saved profiles):** `"claude-switcher"`
+- **Saved Profile Account:** `"claude-profile:<alias>"`
+- **Active Claude Code Keychain Service:** `"Claude Code-credentials"` (account: `<NSUserName()>`)
+- **Metadata File Path:** `~/.claude.json` (`oauthAccount` object when present)
+
+### Payload Schema (`ClaudeProfilePayload`)
+```json
+{
+  "claudeAiOauth": {
+    "accessToken": "sk-ant-oat01-...",
+    "refreshToken": "sk-ant-ort01-...",
+    "expiresAt": 1796889999000,
+    "refreshTokenExpiresAt": 1799481999000,
+    "scopes": ["user:inference", "user:profile"],
+    "subscriptionType": "max",
+    "rateLimitTier": "default_claude_max_20x"
+  },
+  "email": "user@example.com",
+  "displayName": "Example User",
+  "organizationUuid": "org-uuid",
+  "accountUuid": "acct-uuid"
+}
+```
+
+### Operational Rules
+- **Save Active:** Read `Claude Code-credentials:<username>` from macOS Keychain (plain UTF-8 JSON stored by `claude` CLI) plus optional `oauthAccount` metadata from `~/.claude.json`, and store as `claude-switcher:claude-profile:<alias>` using `go-keyring-base64:`.
+- **Switch Profile:** Write `claudeAiOauth` back into `Claude Code-credentials:<username>` while **preserving** any unrelated keys (such as `mcpOAuth`) already stored in `Claude Code-credentials:<username>`.
+- **Quota & Refresh:** Query `GET https://api.anthropic.com/api/oauth/usage` with `Authorization: Bearer <accessToken>` and `anthropic-beta: oauth-2025-04-20`; refresh expired tokens via `POST https://console.anthropic.com/v1/oauth/token` and persist rotated refresh tokens back to Keychain.
+
+---
+
+## 5. Gemini CLI (`gemini`)
+
+- **Keychain Service (saved profiles):** `"gemini-cli-switcher"`
+- **Saved Profile Account:** `"gemini-cli-profile:<alias>"`
+- **Active Credential Files:**
+  - `~/.gemini/oauth_creds.json` (plain unprefixed JSON, mode `0600`)
+  - `~/.gemini/google_accounts.json` (`{ "active": "<email>", "old": [...] }`, optional sync)
+
+### Payload Schema (`GeminiCLIProfilePayload`)
+```json
+{
+  "access_token": "ya29...",
+  "refresh_token": "1//...",
+  "scope": "https://www.googleapis.com/auth/cloud-platform ...",
+  "token_type": "Bearer",
+  "id_token": "eyJ...",
+  "expiry_date": 1796889999000,
+  "email": "user@example.com"
+}
+```
+
+### Operational Rules
+- **Save Active:** Snapshot `~/.gemini/oauth_creds.json` (and active email from `~/.gemini/google_accounts.json` or JWT `id_token`) into `gemini-cli-switcher:gemini-cli-profile:<alias>`.
+- **Switch Profile:** Atomically write `~/.gemini/oauth_creds.json` (`0600`) without `email` extra metadata when writing standard OAuth creds (or preserving standard Google OAuth fields), and update `~/.gemini/google_accounts.json` `active` email cleanly without disturbing `agy` Keychain entries (`gemini:antigravity`).
+- **OAuth Client Discovery:** Resolve from `GEMINI_CLI_OAUTH_CLIENT_ID` / `GEMINI_CLI_OAUTH_CLIENT_SECRET`, then `~/.config/agy-switcher/gemini-oauth.json` (`0600`), then auto-extract installed-app credentials from the local `@google/gemini-cli-core` installation (`oauth2.js`). Never commit real OAuth secrets into the repository.

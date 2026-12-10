@@ -60,7 +60,7 @@ public struct PopoverRootView: View {
             Divider()
             bottomActionBar
         }
-        .frame(width: 392)
+        .frame(width: 440)
         .background(.regularMaterial)
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
