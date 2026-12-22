@@ -32,13 +32,13 @@ describe('Tier 3: Cross-Feature: Save, Switch & Active State Lifecycle', () => {
     const res = await ctx.cli.run(['save', 'alpha']);
     assert.equal(res.exitCode, 0);
 
-    const stored = ctx.keychain.getItem('gemini', 'antigravity-profile:alpha');
-    assert.equal(stored, rawA);
+    const stored = ctx.fs.getProfile('antigravity', 'alpha');
+    assert.deepEqual(stored, payloadA);
   });
 
   it('2. saves secondary profile "beta" and switches active slot to "beta"', async () => {
     await ctx.cli.run(['save', 'alpha']);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:beta', rawB);
+    ctx.fs.setProfile('antigravity', 'beta', payloadB);
 
     const switchRes = await ctx.cli.run(['use', 'beta']);
     assert.equal(switchRes.exitCode, 0);
@@ -50,7 +50,7 @@ describe('Tier 3: Cross-Feature: Save, Switch & Active State Lifecycle', () => {
 
   it('3. switches back to "alpha" and verifies active credentials update', async () => {
     await ctx.cli.run(['save', 'alpha']);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:beta', rawB);
+    ctx.fs.setProfile('antigravity', 'beta', payloadB);
 
     await ctx.cli.run(['use', 'beta']);
     assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawBNormalized);
@@ -63,19 +63,19 @@ describe('Tier 3: Cross-Feature: Save, Switch & Active State Lifecycle', () => {
 
   it('4. deleting profile "beta" does not affect active profile "alpha"', async () => {
     await ctx.cli.run(['save', 'alpha']);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:beta', rawB);
+    ctx.fs.setProfile('antigravity', 'beta', payloadB);
 
     const rmRes = await ctx.cli.run(['rm', 'beta']);
     assert.equal(rmRes.exitCode, 0);
 
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity-profile:beta'), null);
+    assert.equal(ctx.fs.getProfileRaw('antigravity', 'beta'), null);
     assert.equal(ctx.keychain.getItem('gemini', 'antigravity'), rawA);
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity-profile:alpha'), rawA);
+    assert.deepEqual(ctx.fs.getProfile('antigravity', 'alpha'), payloadA);
   });
 
   it('5. profile list marks newly switched profile as active', async () => {
     await ctx.cli.run(['save', 'alpha']);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:beta', rawB);
+    ctx.fs.setProfile('antigravity', 'beta', payloadB);
 
     await ctx.cli.run(['use', 'beta']);
     const lsRes = await ctx.cli.run(['ls']);

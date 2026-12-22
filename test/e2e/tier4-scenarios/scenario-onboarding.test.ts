@@ -25,24 +25,19 @@ describe('Tier 4 Scenario 1: Multi-Account Onboarding & Inventory Workflow', () 
     assert.match(res.stdout, /Saved current profile as 'work'/);
   });
 
-  it('Step 2: onboard personal and consulting accounts into secondary slots', async () => {
-    const rawWork = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenWork, id_token_email: 'emp@enterprise.com' })).toString('base64')}`;
-    const rawPersonal = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenPersonal, id_token_email: 'me@gmail.com' })).toString('base64')}`;
-    const rawConsulting = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenConsulting, id_token_email: 'client@freelance.org' })).toString('base64')}`;
+  it('Step 2: onboard personal and consulting accounts into profile folder', async () => {
+    ctx.fs.setProfile('antigravity', 'work', { token: tokenWork, id_token_email: 'emp@enterprise.com' });
+    ctx.fs.setProfile('antigravity', 'personal', { token: tokenPersonal, id_token_email: 'me@gmail.com' });
+    ctx.fs.setProfile('antigravity', 'consulting', { token: tokenConsulting, id_token_email: 'client@freelance.org' });
 
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:consulting', rawConsulting);
-
-    const accounts = ctx.keychain.listAccounts('gemini', 'antigravity-profile:');
+    const accounts = ctx.fs.listProfiles('antigravity');
     assert.equal(accounts.length, 3);
   });
 
   it('Step 3: list all onboarded accounts in unified inventory', async () => {
     const rawWork = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenWork, id_token_email: 'emp@enterprise.com' })).toString('base64')}`;
-    const rawPersonal = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenPersonal, id_token_email: 'me@gmail.com' })).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
+    ctx.fs.setProfile('antigravity', 'work', { token: tokenWork, id_token_email: 'emp@enterprise.com' });
+    ctx.fs.setProfile('antigravity', 'personal', { token: tokenPersonal, id_token_email: 'me@gmail.com' });
     ctx.keychain.setItem('gemini', 'antigravity', rawWork);
 
     const lsRes = await ctx.cli.run(['ls']);
@@ -53,10 +48,8 @@ describe('Tier 4 Scenario 1: Multi-Account Onboarding & Inventory Workflow', () 
   });
 
   it('Step 4: cycle switch through accounts and verify atomic fallback file sync', async () => {
-    const rawWork = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenWork, id_token_email: 'emp@enterprise.com' })).toString('base64')}`;
-    const rawPersonal = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenPersonal, id_token_email: 'me@gmail.com' })).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
+    ctx.fs.setProfile('antigravity', 'work', { token: tokenWork, id_token_email: 'emp@enterprise.com' });
+    ctx.fs.setProfile('antigravity', 'personal', { token: tokenPersonal, id_token_email: 'me@gmail.com' });
 
     await ctx.cli.run(['use', 'personal']);
     assert.equal(ctx.fs.readFallback().id_token_email, 'me@gmail.com');
@@ -68,11 +61,10 @@ describe('Tier 4 Scenario 1: Multi-Account Onboarding & Inventory Workflow', () 
   });
 
   it('Step 5: offboard consulting account when project concludes', async () => {
-    const rawConsulting = `go-keyring-base64:${Buffer.from(JSON.stringify({ token: tokenConsulting, id_token_email: 'client@freelance.org' })).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:consulting', rawConsulting);
+    ctx.fs.setProfile('antigravity', 'consulting', { token: tokenConsulting, id_token_email: 'client@freelance.org' });
 
     const rmRes = await ctx.cli.run(['rm', 'consulting']);
     assert.equal(rmRes.exitCode, 0);
-    assert.equal(ctx.keychain.getItem('gemini', 'antigravity-profile:consulting'), null);
+    assert.equal(ctx.fs.getProfileRaw('antigravity', 'consulting'), null);
   });
 });

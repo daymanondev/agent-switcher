@@ -189,7 +189,7 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
         } catch (err) {
           const msg = (err as Error).message;
           if (msg.includes('No active profile found')) {
-            io.stderr('Error: No active Antigravity profile found in Keychain to save\n');
+            io.stderr('Error: No active Antigravity profile found to save\n');
             return 1;
           }
           throw err;
@@ -235,7 +235,7 @@ export async function runCli(argv: string[], deps?: CliDependencies): Promise<nu
         }
         const deleted = await service.deleteProfile(alias);
         if (!deleted) {
-          io.stderr(`Error: Profile '${alias}' not found in Keychain\n`);
+          io.stderr(`Error: Profile '${alias}' not found\n`);
           return 1;
         }
         io.stdout(`Removed profile '${alias}'\n`);
@@ -440,7 +440,7 @@ async function runCodexCli(
       }
       const deleted = await codex.deleteProfile(alias);
       if (!deleted) {
-        io.stderr(`Error: Codex profile '${alias}' not found in Keychain\n`);
+        io.stderr(`Error: Codex profile '${alias}' not found\n`);
         return 1;
       }
       io.stdout(`Removed Codex profile '${alias}'\n`);

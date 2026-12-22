@@ -4,51 +4,25 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  CODEX_KEYCHAIN_SERVICE,
-  CODEX_PROFILE_PREFIX,
   CodexService,
   encodeCodexKeyringPayload,
   normalizeCodexQuota,
   parseCodexKeyringPayload,
   type CodexAuthPayload,
-  type IKeychainService,
 } from '../../src/core/index.ts';
-
-class MemoryKeychain implements IKeychainService {
-  private readonly items = new Map<string, string>();
-  async findGenericPassword(service: string, account: string) {
-    return this.items.get(`${service}:${account}`) ?? null;
-  }
-  async addGenericPassword(service: string, account: string, secret: string) {
-    this.items.set(`${service}:${account}`, secret);
-  }
-  async deleteGenericPassword(service: string, account: string) {
-    return this.items.delete(`${service}:${account}`);
-  }
-  async listAccounts(service: string, prefix = '') {
-    const out: string[] = [];
-    for (const k of this.items.keys()) {
-      const idx = k.indexOf(':');
-      if (k.slice(0, idx) === service && k.slice(idx + 1).startsWith(prefix)) {
-        out.push(k.slice(idx + 1));
-      }
-    }
-    return out;
-  }
-}
 
 function makeJwt(claims: Record<string, unknown>): string {
   return `e30.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.sig`;
 }
 
 describe('CodexService & Quota Normalizer', () => {
-  let keychain: MemoryKeychain;
   let tmpDir: string;
+  let profilesDir: string;
   let authFilePath: string;
 
   beforeEach(async () => {
-    keychain = new MemoryKeychain();
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-codex-test-'));
+    profilesDir = path.join(tmpDir, 'profiles');
     authFilePath = path.join(tmpDir, 'auth.json');
   });
 
@@ -84,7 +58,7 @@ describe('CodexService & Quota Normalizer', () => {
     assert.equal(summary.overallScore, 50);
   });
 
-  it('saves, switches, refreshes rotated tokens back to Keychain & auth.json, and picks best', async () => {
+  it('saves, switches, refreshes rotated tokens back to profile folder & auth.json, and picks best', async () => {
     const expiredAccess = makeJwt({ exp: Math.floor(Date.now() / 1000) - 300 });
     const freshAccess = makeJwt({ exp: Math.floor(Date.now() / 1000) + 3600 });
     const idToken1 = makeJwt({
@@ -107,7 +81,7 @@ describe('CodexService & Quota Normalizer', () => {
     await fs.writeFile(authFilePath, JSON.stringify(payload1), { mode: 0o600 });
 
     const service = new CodexService({
-      keychain,
+      profilesDir,
       authFilePath,
       fetchFn: async (input) => {
         const url = String(input);
@@ -144,11 +118,9 @@ describe('CodexService & Quota Normalizer', () => {
     assert.equal(enriched.length, 1);
     assert.equal(enriched[0]?.quota?.primary5h?.percentage, 85);
 
-    const storedRaw = await keychain.findGenericPassword(
-      CODEX_KEYCHAIN_SERVICE,
-      `${CODEX_PROFILE_PREFIX}primary`
-    );
-    assert.ok(storedRaw);
+    const storedPath = path.join(profilesDir, 'codex', 'primary.json');
+    const storedRaw = await fs.readFile(storedPath, 'utf8');
+    assert.equal((await fs.stat(storedPath)).mode & 0o777, 0o600);
     const stored = parseCodexKeyringPayload(storedRaw);
     assert.equal(stored.tokens?.refresh_token, 'rt_rotated_2');
 

@@ -19,8 +19,8 @@ describe('Tier 3: Cross-Feature: Profile Switch & Fallback File Synchronization'
 
   beforeEach(async () => {
     ctx = await createTestContext();
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
+    ctx.fs.setProfile('antigravity', 'work', payloadWork);
+    ctx.fs.setProfile('antigravity', 'personal', payloadPersonal);
   });
 
   afterEach(async () => {

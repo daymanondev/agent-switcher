@@ -42,6 +42,7 @@ export class CliRunner {
       HOME: this.mockFs.getHomeDir(),
       AGY_SECURITY_BIN: this.mockKeychain.getSecurityBinPath(),
       AGY_MOCK_KEYCHAIN_DB: this.mockKeychain.getDbPath(),
+      AGY_PROFILES_DIR: this.mockFs.getProfilesDir(),
       AGY_API_BASE_URL: this.mockServer.getBaseUrl(),
       AGY_TOKEN_URL: `${this.mockServer.getBaseUrl()}/token`,
       AGY_OAUTH_CLIENT_ID: 'test-oauth-client-id',
@@ -96,6 +97,7 @@ export class CliRunner {
     });
     const profileService = new ProfileService({
       keychain,
+      profilesDir: this.mockFs.getProfilesDir(),
       fallbackPath: this.mockFs.getFallbackTokenPath(),
     });
     const client = new CloudCodeClient({

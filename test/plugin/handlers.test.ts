@@ -75,6 +75,7 @@ describe('Paseo Plugin Manifest, Contributions & Handlers', () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-plugin-test-'));
     service = new ProfileService({
       keychain,
+      profilesDir: path.join(tmpDir, 'profiles'),
       fallbackPath: path.join(tmpDir, 'jetski-standalone-oauth-token'),
     });
 
@@ -255,7 +256,7 @@ describe('Paseo Plugin Manifest, Contributions & Handlers', () => {
     );
 
     const codexService = new CodexService({
-      keychain,
+      profilesDir: path.join(tmpDir, 'profiles'),
       authFilePath: authPath,
       fetchFn: async () =>
         new Response(
@@ -293,11 +294,7 @@ describe('Paseo Plugin Manifest, Contributions & Handlers', () => {
 
   it('handles list, saveCurrent, switchProfile, switchBest, and remove cleanly', async () => {
     await keychain.addGenericPassword(KEYCHAIN_SERVICE, PRIMARY_ACCOUNT, encodeKeyringPayload(payloadA));
-    await keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      `${PROFILE_ACCOUNT_PREFIX}personal`,
-      encodeKeyringPayload(payloadB)
-    );
+    await service.saveProfileWithPayload('personal', payloadB);
 
     const handlers = createPluginHandlers({ profileService: service, client });
 
@@ -330,6 +327,7 @@ describe('Paseo Plugin Manifest, Contributions & Handlers', () => {
     await keychain.addGenericPassword(KEYCHAIN_SERVICE, PRIMARY_ACCOUNT, encodeKeyringPayload(payloadA));
     const cliService = new ProfileService({
       keychain,
+      profilesDir: path.join(tmpDir, 'profiles'),
       fallbackPath: path.join(tmpDir, 'jetski-standalone-oauth-token'),
       usageRunner: {
         fetchUsage: async () => ({

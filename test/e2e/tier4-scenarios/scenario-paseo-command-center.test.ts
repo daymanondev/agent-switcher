@@ -18,8 +18,8 @@ describe('Tier 4 Scenario 4: Paseo Desktop Command Center 1-Click Best Switch', 
 
   beforeEach(async () => {
     ctx = await createTestContext();
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
+    ctx.fs.setProfile('antigravity', 'work', payloadWork);
+    ctx.fs.setProfile('antigravity', 'personal', payloadPersonal);
     ctx.keychain.setItem('gemini', 'antigravity', rawWork);
   });
 

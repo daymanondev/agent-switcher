@@ -20,8 +20,8 @@ describe('Tier 4 Scenario 2: Depleted Quota Automatic Failover Workflow', () => 
 
   beforeEach(async () => {
     ctx = await createTestContext();
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
+    ctx.fs.setProfile('antigravity', 'work', payloadWork);
+    ctx.fs.setProfile('antigravity', 'personal', payloadPersonal);
     // Work is currently active
     ctx.keychain.setItem('gemini', 'antigravity', rawWork);
     ctx.fs.writeFallback(payloadWork, 0o600);

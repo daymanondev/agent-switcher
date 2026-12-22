@@ -177,11 +177,12 @@ final class CodexCoreTests: XCTestCase {
             return HTTPResponse(statusCode: 404, body: Data())
         }
 
-        let keychain = InMemoryKeychainService()
+        let profilesDir = tempDir.appendingPathComponent("profiles")
+        let profileStore = FileProfileStore(baseDirectoryURL: profilesDir)
         let oauth = CodexOAuthService(transport: transport)
         let usageClient = CodexUsageClient(transport: transport, oauthService: oauth)
         let provider = CodexProvider(
-            keychain: keychain,
+            profileStore: profileStore,
             authFileURL: authFileURL,
             transport: transport,
             oauthService: oauth,
@@ -192,17 +193,16 @@ final class CodexCoreTests: XCTestCase {
         XCTAssertEqual(saved.email, "codex1@example.com")
         XCTAssertEqual(saved.planLabel, "Pro")
 
-        // Fetching quota triggers refresh and MUST persist rotated refresh_token to Keychain & auth.json
+        // Fetching quota triggers refresh and MUST persist rotated refresh_token to profile folder & auth.json
         let enriched = try await provider.listProfilesWithQuota()
         XCTAssertEqual(enriched.count, 1)
         XCTAssertEqual(enriched[0].quota?.primaryWindow?.percentage, 90)
         XCTAssertEqual(enriched[0].quota?.secondaryWindow?.percentage, 80)
 
-        let storedSecret = try await keychain.findGenericPassword(
-            service: CodexProvider.keychainService,
-            account: "\(CodexProvider.profilePrefix)codex1"
-        )
-        let storedPayload = try KeyringCodec.decode(try XCTUnwrap(storedSecret), as: CodexAuthPayload.self)
+        let storedFileURL = profilesDir.appendingPathComponent("codex").appendingPathComponent("codex1.json")
+        let storedAttrs = try FileManager.default.attributesOfItem(atPath: storedFileURL.path)
+        XCTAssertEqual((storedAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let storedPayload = try XCTUnwrap(try profileStore.load(CodexAuthPayload.self, provider: .codex, alias: "codex1"))
         XCTAssertEqual(storedPayload.tokens?.refresh_token, "rt_rotated_2")
         XCTAssertEqual(storedPayload.tokens?.access_token, freshAccess)
 

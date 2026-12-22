@@ -1,3 +1,4 @@
+import * as fs from 'node:fs/promises';
 import type {
   AntigravityPayload,
   AntigravityProfile,
@@ -12,6 +13,12 @@ import {
   encodeKeyringPayload,
   parseKeyringPayload,
 } from './keychain.ts';
+import {
+  FileProfileStore,
+  type IProfileStore,
+  formatProfileJson,
+  validateProfileAlias,
+} from './profile-store.ts';
 import {
   DEFAULT_FALLBACK_FILE_PATH,
   getDefaultFallbackFilePath,
@@ -36,6 +43,8 @@ export const PROFILE_ACCOUNT_PREFIX = 'antigravity-profile:';
 
 export interface ProfileServiceOptions {
   keychain?: IKeychainService;
+  profileStore?: IProfileStore;
+  profilesDir?: string;
   fallbackPath?: string;
   cliTokenPath?: string;
   usageRunner?: IAgyUsageRunner;
@@ -43,12 +52,14 @@ export interface ProfileServiceOptions {
 
 export class ProfileService {
   private readonly keychain: IKeychainService;
+  private readonly profileStore: IProfileStore;
   private readonly fallbackPath: string;
   private readonly cliTokenPath?: string;
   private readonly usageRunner?: IAgyUsageRunner;
 
   constructor(options?: ProfileServiceOptions) {
     this.keychain = options?.keychain ?? new MacKeychainService();
+    this.profileStore = options?.profileStore ?? new FileProfileStore(options?.profilesDir);
     this.fallbackPath = options?.fallbackPath ?? getDefaultFallbackFilePath() ?? DEFAULT_FALLBACK_FILE_PATH;
     if (options?.cliTokenPath !== undefined) {
       this.cliTokenPath = options.cliTokenPath;
@@ -62,20 +73,43 @@ export class ProfileService {
   }
 
   /**
-   * Retrieves currently active profile from primary slot `gemini:antigravity`.
-   * Returns null if slot does not exist.
+   * Retrieves currently active profile from on-disk CLI/standalone token files first,
+   * falling back to primary slot `gemini:antigravity` when no on-disk file is present.
+   * Returns null if no active credential exists.
    */
   async getActiveProfile(): Promise<AntigravityProfile | null> {
-    const rawSecret = await this.keychain.findGenericPassword(
-      KEYCHAIN_SERVICE,
-      PRIMARY_ACCOUNT
-    );
+    let payload: AntigravityPayload | null = null;
 
-    if (!rawSecret) {
-      return null;
+    const candidatePaths = [this.cliTokenPath, this.fallbackPath].filter(
+      (p): p is string => Boolean(p)
+    );
+    for (const filePath of candidatePaths) {
+      try {
+        const rawFile = await fs.readFile(filePath, 'utf8');
+        payload = parseKeyringPayload(rawFile);
+        break;
+      } catch {
+        // Try next token location
+      }
     }
 
-    const payload = parseKeyringPayload(rawSecret);
+    if (!payload) {
+      try {
+        const rawSecret = await this.keychain.findGenericPassword(
+          KEYCHAIN_SERVICE,
+          PRIMARY_ACCOUNT
+        );
+        if (rawSecret) {
+          payload = parseKeyringPayload(rawSecret);
+        }
+      } catch {
+        // Ignore Keychain read failure when Keychain is unavailable or locked
+      }
+    }
+
+    if (!payload) {
+      return null;
+    }
 
     return {
       alias: 'active',
@@ -88,7 +122,7 @@ export class ProfileService {
   }
 
   /**
-   * Saves current active credentials under a profile alias: `gemini:antigravity-profile:<alias>`.
+   * Saves current active credentials under a profile alias in local folder storage.
    * Throws if profile already exists unless options.force is true.
    */
   async saveProfile(
@@ -97,12 +131,7 @@ export class ProfileService {
   ): Promise<AntigravityProfile> {
     const cleanAlias = this.validateAlias(alias);
 
-    const account = `${PROFILE_ACCOUNT_PREFIX}${cleanAlias}`;
-    const existing = await this.keychain.findGenericPassword(
-      KEYCHAIN_SERVICE,
-      account
-    );
-
+    const existing = await this.profileStore.hasProfile('antigravity', cleanAlias);
     if (existing && !options?.force) {
       throw new AgySwitcherError(
         `Profile "${cleanAlias}" already exists. Use --force to overwrite.`
@@ -112,16 +141,14 @@ export class ProfileService {
     const activeProfile = await this.getActiveProfile();
     if (!activeProfile) {
       throw new AgySwitcherError(
-        'No active profile found in Keychain to save'
+        'No active profile found to save'
       );
     }
 
-    const encoded = encodeKeyringPayload(activeProfile.payload);
-    await this.keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      account,
-      encoded,
-      true
+    await this.profileStore.writeProfile(
+      'antigravity',
+      cleanAlias,
+      formatProfileJson(activeProfile.payload)
     );
 
     return {
@@ -135,7 +162,7 @@ export class ProfileService {
   }
 
   /**
-   * Saves an explicit payload under a profile alias.
+   * Saves an explicit payload under a profile alias in local folder storage.
    */
   async saveProfileWithPayload(
     alias: string,
@@ -144,27 +171,20 @@ export class ProfileService {
   ): Promise<AntigravityProfile> {
     const cleanAlias = this.validateAlias(alias);
 
-    const account = `${PROFILE_ACCOUNT_PREFIX}${cleanAlias}`;
-    const existing = await this.keychain.findGenericPassword(
-      KEYCHAIN_SERVICE,
-      account
-    );
-
+    const existing = await this.profileStore.hasProfile('antigravity', cleanAlias);
     if (existing && !options?.force) {
       throw new AgySwitcherError(
         `Profile "${cleanAlias}" already exists. Use --force to overwrite.`
       );
     }
 
-    const encoded = encodeKeyringPayload(payload);
-    await this.keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      account,
-      encoded,
-      true
+    await this.profileStore.writeProfile(
+      'antigravity',
+      cleanAlias,
+      formatProfileJson(payload)
     );
 
-    const activeProfile = await this.getActiveProfile();
+    const activeProfile = await this.getActiveProfile().catch(() => null);
     const isActive =
       activeProfile != null &&
       this.isPayloadMatching(activeProfile.payload, payload);
@@ -183,31 +203,19 @@ export class ProfileService {
    * Lists all stored profile accounts, flagging active status and expiry metadata.
    */
   async listProfiles(): Promise<ProfileSummary[]> {
-    const accounts = await this.keychain.listAccounts(
-      KEYCHAIN_SERVICE,
-      PROFILE_ACCOUNT_PREFIX
-    );
+    const aliases = await this.profileStore.listProfileAliases('antigravity');
 
-    const activeProfile = await this.getActiveProfile();
+    const activeProfile = await this.getActiveProfile().catch(() => null);
     const summaries: ProfileSummary[] = [];
 
-    for (const account of accounts) {
-      if (!account.startsWith(PROFILE_ACCOUNT_PREFIX)) {
-        continue;
-      }
-
-      const alias = account.slice(PROFILE_ACCOUNT_PREFIX.length);
-      const secret = await this.keychain.findGenericPassword(
-        KEYCHAIN_SERVICE,
-        account
-      );
-
-      if (!secret) {
+    for (const alias of aliases) {
+      const raw = await this.profileStore.readProfile('antigravity', alias);
+      if (!raw) {
         continue;
       }
 
       try {
-        const payload = parseKeyringPayload(secret);
+        const payload = parseKeyringPayload(raw);
         const isActive =
           activeProfile != null &&
           this.isPayloadMatching(activeProfile.payload, payload);
@@ -239,33 +247,32 @@ export class ProfileService {
 
   /**
    * Activates a saved profile by copying its credentials into primary slot `gemini:antigravity`
-   * and atomically updating fallback file `~/.gemini/jetski-standalone-oauth-token`.
+   * and atomically updating fallback token file(s).
    */
   async useProfile(alias: string): Promise<AntigravityProfile> {
     const cleanAlias = this.validateAlias(alias);
 
-    const account = `${PROFILE_ACCOUNT_PREFIX}${cleanAlias}`;
-    const secret = await this.keychain.findGenericPassword(
-      KEYCHAIN_SERVICE,
-      account
-    );
-
+    const secret = await this.profileStore.readProfile('antigravity', cleanAlias);
     if (!secret) {
       throw new ProfileNotFoundError(cleanAlias);
     }
 
     const payload = normalizeAntigravityPayload(parseKeyringPayload(secret));
 
-    // Atomically update primary Keychain slot
-    await this.keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      PRIMARY_ACCOUNT,
-      encodeKeyringPayload(payload),
-      true
-    );
-
-    // Synchronize fallback file(s) atomically with mode 0o600
+    // Synchronize fallback file(s) atomically with mode 0o600 first (always works headless)
     await syncFallbackFile(payload, this.fallbackPath, this.cliTokenPath);
+
+    // Best-effort update of primary Keychain slot (skip if Keychain is locked/headless)
+    try {
+      await this.keychain.addGenericPassword(
+        KEYCHAIN_SERVICE,
+        PRIMARY_ACCOUNT,
+        encodeKeyringPayload(payload),
+        true
+      );
+    } catch {
+      // Keychain may be locked in headless/SSH/launchd sessions; on-disk token files remain authoritative
+    }
 
     return {
       alias: cleanAlias,
@@ -278,12 +285,11 @@ export class ProfileService {
   }
 
   /**
-   * Deletes a profile from `gemini:antigravity-profile:<alias>`.
+   * Deletes a saved profile from local folder storage.
    */
   async deleteProfile(alias: string): Promise<boolean> {
     const cleanAlias = this.validateAlias(alias);
-    const account = `${PROFILE_ACCOUNT_PREFIX}${cleanAlias}`;
-    return this.keychain.deleteGenericPassword(KEYCHAIN_SERVICE, account);
+    return this.profileStore.deleteProfile('antigravity', cleanAlias);
   }
 
   /**
@@ -297,8 +303,7 @@ export class ProfileService {
     options?: { usageRunner?: IAgyUsageRunner }
   ): Promise<UnifiedQuotaSummary> {
     const cleanAlias = this.validateAlias(alias);
-    const account = `${PROFILE_ACCOUNT_PREFIX}${cleanAlias}`;
-    const secret = await this.keychain.findGenericPassword(KEYCHAIN_SERVICE, account);
+    const secret = await this.profileStore.readProfile('antigravity', cleanAlias);
 
     if (!secret) {
       throw new ProfileNotFoundError(cleanAlias);
@@ -442,8 +447,7 @@ export class ProfileService {
       return null;
     }
 
-    const account = `${PROFILE_ACCOUNT_PREFIX}${bestCandidate.alias}`;
-    const secret = await this.keychain.findGenericPassword(KEYCHAIN_SERVICE, account);
+    const secret = await this.profileStore.readProfile('antigravity', bestCandidate.alias);
     if (!secret) {
       return null;
     }
@@ -498,16 +502,7 @@ export class ProfileService {
    * Validates alias naming rules.
    */
   private validateAlias(alias: string): string {
-    if (!alias || typeof alias !== 'string' || !alias.trim()) {
-      throw new AgySwitcherError('Profile alias cannot be empty');
-    }
-    const clean = alias.trim();
-    if (!/^[a-zA-Z0-9_-]+$/.test(clean)) {
-      throw new AgySwitcherError(
-        `Invalid profile alias "${clean}". Only alphanumeric characters, dashes, and underscores are allowed.`
-      );
-    }
-    return clean;
+    return validateProfileAlias(alias);
   }
 
   /**

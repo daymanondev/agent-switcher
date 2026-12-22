@@ -9,20 +9,20 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
     public let iconSystemName: String = "terminal"
     public let supportsAPIKey: Bool = true
 
-    private let keychain: KeychainServicing
+    private let profileStore: ProfileStoring
     private let authFileURL: URL
     private let transport: HTTPTransport
     private let oauthService: CodexOAuthService
     private let usageClient: CodexUsageClient
 
     public init(
-        keychain: KeychainServicing = MacKeychainService(),
+        profileStore: ProfileStoring = FileProfileStore(),
         authFileURL: URL? = nil,
         transport: HTTPTransport = URLSessionHTTPTransport(),
         oauthService: CodexOAuthService? = nil,
         usageClient: CodexUsageClient? = nil
     ) {
-        self.keychain = keychain
+        self.profileStore = profileStore
         self.authFileURL = authFileURL ?? Self.defaultAuthFileURL()
         self.transport = transport
         let resolvedOAuth = oauthService ?? CodexOAuthService(transport: transport)
@@ -59,23 +59,15 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
     }
 
     public func listProfiles() async throws -> [AccountProfileSummary] {
-        let accounts = try await keychain.listAccounts(
-            service: Self.keychainService,
-            prefix: Self.profilePrefix
-        )
+        let aliases = try profileStore.listAliases(provider: .codex)
         let activePayload = readActiveAuthFile()
 
         var summaries: [AccountProfileSummary] = []
-        for account in accounts {
-            guard account.hasPrefix(Self.profilePrefix) else { continue }
-            let alias = String(account.dropFirst(Self.profilePrefix.count))
-            guard let secret = try await keychain.findGenericPassword(
-                service: Self.keychainService,
-                account: account
-            ) else { continue }
-
+        for alias in aliases {
             do {
-                let payload = try KeyringCodec.decode(secret, as: CodexAuthPayload.self)
+                guard let payload = try profileStore.load(CodexAuthPayload.self, provider: .codex, alias: alias) else {
+                    continue
+                }
                 let identity = payload.decodedIdentity
                 let isActive = activePayload.map { isPayloadMatching($0, payload) } ?? false
                 let planLabel = payload.isAPIKeyMode
@@ -167,9 +159,8 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
 
     public func saveActiveProfile(alias: String, force: Bool = false) async throws -> AccountProfileSummary {
         let cleanAlias = try AliasValidator.validate(alias)
-        let account = "\(Self.profilePrefix)\(cleanAlias)"
 
-        if !force, try await keychain.findGenericPassword(service: Self.keychainService, account: account) != nil {
+        if !force, try profileStore.profileExists(provider: .codex, alias: cleanAlias) {
             throw AgentSwitchError.profileAlreadyExists(cleanAlias)
         }
 
@@ -177,13 +168,7 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
             throw AgentSwitchError.noActiveSession(.codex)
         }
 
-        let encoded = try KeyringCodec.encode(activePayload)
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: account,
-            secret: encoded,
-            updateExisting: true
-        )
+        try profileStore.save(activePayload, provider: .codex, alias: cleanAlias)
 
         let identity = activePayload.decodedIdentity
         return AccountProfileSummary(
@@ -204,9 +189,8 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
         onPendingSignIn: PendingSignInReporter? = nil
     ) async throws -> AccountProfileSummary {
         let cleanAlias = try AliasValidator.validate(alias)
-        let account = "\(Self.profilePrefix)\(cleanAlias)"
 
-        if !force, try await keychain.findGenericPassword(service: Self.keychainService, account: account) != nil {
+        if !force, try profileStore.profileExists(provider: .codex, alias: cleanAlias) {
             throw AgentSwitchError.profileAlreadyExists(cleanAlias)
         }
 
@@ -221,13 +205,7 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
             payload = try CodexOAuthService.buildAPIKeyPayload(key)
         }
 
-        let encoded = try KeyringCodec.encode(payload)
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: account,
-            secret: encoded,
-            updateExisting: true
-        )
+        try profileStore.save(payload, provider: .codex, alias: cleanAlias)
 
         let identity = payload.decodedIdentity
         return AccountProfileSummary(
@@ -243,17 +221,12 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
 
     public func switchProfile(alias: String) async throws -> SwitchResult {
         let cleanAlias = try AliasValidator.validate(alias)
-        let account = "\(Self.profilePrefix)\(cleanAlias)"
 
-        guard let secret = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: account
-        ) else {
+        guard let payload = try profileStore.load(CodexAuthPayload.self, provider: .codex, alias: cleanAlias) else {
             throw AgentSwitchError.profileNotFound(cleanAlias)
         }
 
         let previousAlias = (try? await getActiveSession())?.matchedAlias
-        let payload = try KeyringCodec.decode(secret, as: CodexAuthPayload.self)
         let authData = try payload.encodeAuthJSON()
         try AtomicFileWriter.writeAtomic(authData, to: authFileURL, permissions: 0o600)
 
@@ -279,10 +252,7 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
 
     public func deleteProfile(alias: String) async throws -> Bool {
         let cleanAlias = try AliasValidator.validate(alias)
-        return try await keychain.deleteGenericPassword(
-            service: Self.keychainService,
-            account: "\(Self.profilePrefix)\(cleanAlias)"
-        )
+        return try profileStore.deleteProfile(provider: .codex, alias: cleanAlias)
     }
 
     public func renameProfile(from oldAlias: String, to newAlias: String) async throws -> AccountProfileSummary {
@@ -295,25 +265,10 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
             return existing
         }
 
-        let oldAccount = "\(Self.profilePrefix)\(cleanOld)"
-        let newAccount = "\(Self.profilePrefix)\(cleanNew)"
-
-        guard let secret = try await keychain.findGenericPassword(service: Self.keychainService, account: oldAccount) else {
-            throw AgentSwitchError.profileNotFound(cleanOld)
+        try profileStore.renameProfile(provider: .codex, from: cleanOld, to: cleanNew)
+        guard let payload = try profileStore.load(CodexAuthPayload.self, provider: .codex, alias: cleanNew) else {
+            throw AgentSwitchError.profileNotFound(cleanNew)
         }
-        if try await keychain.findGenericPassword(service: Self.keychainService, account: newAccount) != nil {
-            throw AgentSwitchError.profileAlreadyExists(cleanNew)
-        }
-
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: newAccount,
-            secret: secret,
-            updateExisting: true
-        )
-        _ = try await keychain.deleteGenericPassword(service: Self.keychainService, account: oldAccount)
-
-        let payload = try KeyringCodec.decode(secret, as: CodexAuthPayload.self)
         let identity = payload.decodedIdentity
         let activePayload = readActiveAuthFile()
         let isActive = activePayload.map { isPayloadMatching($0, payload) } ?? false
@@ -330,27 +285,18 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
     }
 
     private func fetchQuota(forAlias alias: String, isActive: Bool) async throws -> (AccountQuota, String?) {
-        let account = "\(Self.profilePrefix)\(alias)"
-        guard let secret = try await keychain.findGenericPassword(service: Self.keychainService, account: account) else {
+        guard let payload = try profileStore.load(CodexAuthPayload.self, provider: .codex, alias: alias) else {
             throw AgentSwitchError.profileNotFound(alias)
         }
 
-        let payload = try KeyringCodec.decode(secret, as: CodexAuthPayload.self)
         if payload.isAPIKeyMode {
             return (CodexQuotaNormalizer.apiKeyQuota(), maskedAPIKey(payload.OPENAI_API_KEY))
         }
 
         let identity = payload.decodedIdentity
         let usage = try await usageClient.fetchUsage(payload: payload) { refreshedPayload in
-            // Persist rotated OpenAI refresh_token back to Keychain (and auth.json if active).
-            if let encoded = try? KeyringCodec.encode(refreshedPayload) {
-                try? await self.keychain.addGenericPassword(
-                    service: Self.keychainService,
-                    account: account,
-                    secret: encoded,
-                    updateExisting: true
-                )
-            }
+            // Persist rotated OpenAI refresh_token back to profile store (and auth.json if active).
+            try? self.profileStore.save(refreshedPayload, provider: .codex, alias: alias)
             if isActive, let authData = try? refreshedPayload.encodeAuthJSON() {
                 try? AtomicFileWriter.writeAtomic(authData, to: self.authFileURL, permissions: 0o600)
             }

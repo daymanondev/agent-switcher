@@ -19,8 +19,8 @@ describe('Tier 3: Cross-Feature: Profile Switch & Quota Query Flow', () => {
 
   beforeEach(async () => {
     ctx = await createTestContext();
-    ctx.keychain.setItem('gemini', 'antigravity-profile:pro', rawPro);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:standard', rawStandard);
+    ctx.fs.setProfile('antigravity', 'pro', payloadPro);
+    ctx.fs.setProfile('antigravity', 'standard', payloadStandard);
   });
 
   afterEach(async () => {
@@ -112,8 +112,7 @@ describe('Tier 3: Cross-Feature: Profile Switch & Quota Query Flow', () => {
       },
       id_token_email: 'expired@user.com',
     };
-    const rawExpired = `go-keyring-base64:${Buffer.from(JSON.stringify(expiredPayload)).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:expired', rawExpired);
+    ctx.fs.setProfile('antigravity', 'expired', expiredPayload);
 
     await ctx.cli.run(['use', 'expired']);
     ctx.server.requests.length = 0;

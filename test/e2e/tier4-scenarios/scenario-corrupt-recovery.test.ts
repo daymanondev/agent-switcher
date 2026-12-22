@@ -13,7 +13,7 @@ describe('Tier 4 Scenario 5: Corrupted Fallback File Self-Healing Recovery Workf
 
   beforeEach(async () => {
     ctx = await createTestContext();
-    ctx.keychain.setItem('gemini', 'antigravity-profile:safe', rawValid);
+    ctx.fs.setProfile('antigravity', 'safe', validPayload);
   });
 
   afterEach(async () => {
@@ -29,7 +29,7 @@ describe('Tier 4 Scenario 5: Corrupted Fallback File Self-Healing Recovery Workf
     assert.notEqual(ctx.fs.getFallbackFileMode(), 0o600);
   });
 
-  it('Step 2: trigger profile switch using safe profile stored in Keychain', async () => {
+  it('Step 2: trigger profile switch using safe profile stored in profile folder', async () => {
     // Corrupt fallback file first
     ctx.fs.writeFallback('{"token": {"access_token": "broken-trunc...', 0o777);
 

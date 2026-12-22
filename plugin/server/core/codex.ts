@@ -3,11 +3,13 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { AgySwitcherError, ProfileNotFoundError, TokenRefreshError } from './errors.ts';
+import { KEYRING_PREFIX } from './keychain.ts';
 import {
-  type IKeychainService,
-  KEYRING_PREFIX,
-  MacKeychainService,
-} from './keychain.ts';
+  FileProfileStore,
+  type IProfileStore,
+  formatProfileJson,
+  validateProfileAlias,
+} from './profile-store.ts';
 import { clampFraction, formatCountdown, fractionToPercentage } from './quota.ts';
 import type { QuotaBucketSummary } from './types.ts';
 
@@ -523,17 +525,18 @@ export function normalizeCodexQuota(
 }
 
 export interface CodexServiceOptions extends CodexFetchOptions {
-  keychain?: IKeychainService;
+  profileStore?: IProfileStore;
+  profilesDir?: string;
   authFilePath?: string;
 }
 
 export class CodexService {
-  private readonly keychain: IKeychainService;
+  private readonly profileStore: IProfileStore;
   private readonly authFilePath: string;
   private readonly fetchOptions: CodexFetchOptions;
 
   constructor(options: CodexServiceOptions = {}) {
-    this.keychain = options.keychain ?? new MacKeychainService();
+    this.profileStore = options.profileStore ?? new FileProfileStore(options.profilesDir);
     this.authFilePath = options.authFilePath ?? getDefaultCodexAuthPath();
     this.fetchOptions = {
       fetchFn: options.fetchFn,
@@ -544,16 +547,7 @@ export class CodexService {
   }
 
   private validateAlias(alias: string): string {
-    const clean = alias?.trim();
-    if (!clean) {
-      throw new AgySwitcherError('Profile alias cannot be empty');
-    }
-    if (!/^[a-zA-Z0-9_-]+$/.test(clean)) {
-      throw new AgySwitcherError(
-        `Invalid profile alias "${clean}". Only alphanumeric characters, dashes, and underscores are allowed.`
-      );
-    }
-    return clean;
+    return validateProfileAlias(alias);
   }
 
   private async readActivePayload(): Promise<CodexAuthPayload | null> {
@@ -614,8 +608,7 @@ export class CodexService {
 
   async saveProfile(alias: string, options?: { force?: boolean }): Promise<CodexProfileSummary> {
     const cleanAlias = this.validateAlias(alias);
-    const account = `${CODEX_PROFILE_PREFIX}${cleanAlias}`;
-    const existing = await this.keychain.findGenericPassword(CODEX_KEYCHAIN_SERVICE, account);
+    const existing = await this.profileStore.hasProfile('codex', cleanAlias);
     if (existing && !options?.force) {
       throw new AgySwitcherError(`Codex profile "${cleanAlias}" already exists. Use --force to overwrite.`);
     }
@@ -625,12 +618,7 @@ export class CodexService {
       throw new AgySwitcherError(`No active Codex session found at ${this.authFilePath}`);
     }
 
-    await this.keychain.addGenericPassword(
-      CODEX_KEYCHAIN_SERVICE,
-      account,
-      encodeCodexKeyringPayload(active),
-      true
-    );
+    await this.profileStore.writeProfile('codex', cleanAlias, formatProfileJson(active));
 
     const id = extractCodexIdentity(active);
     return {
@@ -649,8 +637,7 @@ export class CodexService {
     if (!cleanKey) {
       throw new AgySwitcherError('API key cannot be empty');
     }
-    const account = `${CODEX_PROFILE_PREFIX}${cleanAlias}`;
-    const existing = await this.keychain.findGenericPassword(CODEX_KEYCHAIN_SERVICE, account);
+    const existing = await this.profileStore.hasProfile('codex', cleanAlias);
     if (existing && !options?.force) {
       throw new AgySwitcherError(`Codex profile "${cleanAlias}" already exists. Use --force to overwrite.`);
     }
@@ -661,12 +648,7 @@ export class CodexService {
       tokens: null,
       last_refresh: null,
     };
-    await this.keychain.addGenericPassword(
-      CODEX_KEYCHAIN_SERVICE,
-      account,
-      encodeCodexKeyringPayload(payload),
-      true
-    );
+    await this.profileStore.writeProfile('codex', cleanAlias, formatProfileJson(payload));
 
     const active = await this.readActivePayload();
     return {
@@ -680,14 +662,12 @@ export class CodexService {
   }
 
   async listProfiles(): Promise<CodexProfileSummary[]> {
-    const accounts = await this.keychain.listAccounts(CODEX_KEYCHAIN_SERVICE, CODEX_PROFILE_PREFIX);
+    const aliases = await this.profileStore.listProfileAliases('codex');
     const active = await this.readActivePayload();
     const summaries: CodexProfileSummary[] = [];
 
-    for (const account of accounts) {
-      if (!account.startsWith(CODEX_PROFILE_PREFIX)) continue;
-      const alias = account.slice(CODEX_PROFILE_PREFIX.length);
-      const secret = await this.keychain.findGenericPassword(CODEX_KEYCHAIN_SERVICE, account);
+    for (const alias of aliases) {
+      const secret = await this.profileStore.readProfile('codex', alias);
       if (!secret) continue;
 
       try {
@@ -716,8 +696,7 @@ export class CodexService {
 
   async getProfileQuota(alias: string, isActiveHint?: boolean): Promise<CodexQuotaSummary> {
     const cleanAlias = this.validateAlias(alias);
-    const account = `${CODEX_PROFILE_PREFIX}${cleanAlias}`;
-    const secret = await this.keychain.findGenericPassword(CODEX_KEYCHAIN_SERVICE, account);
+    const secret = await this.profileStore.readProfile('codex', cleanAlias);
     if (!secret) {
       throw new ProfileNotFoundError(cleanAlias);
     }
@@ -734,12 +713,7 @@ export class CodexService {
     const usage = await fetchCodexUsage(payload, {
       ...this.fetchOptions,
       onPayloadRefreshed: async (refreshed) => {
-        await this.keychain.addGenericPassword(
-          CODEX_KEYCHAIN_SERVICE,
-          account,
-          encodeCodexKeyringPayload(refreshed),
-          true
-        );
+        await this.profileStore.writeProfile('codex', cleanAlias, formatProfileJson(refreshed));
         if (isActive) {
           await writeCodexAuthFileAtomic(refreshed, this.authFilePath);
         }
@@ -773,8 +747,7 @@ export class CodexService {
 
   async useProfile(alias: string): Promise<CodexProfileSummary> {
     const cleanAlias = this.validateAlias(alias);
-    const account = `${CODEX_PROFILE_PREFIX}${cleanAlias}`;
-    const secret = await this.keychain.findGenericPassword(CODEX_KEYCHAIN_SERVICE, account);
+    const secret = await this.profileStore.readProfile('codex', cleanAlias);
     if (!secret) {
       throw new ProfileNotFoundError(cleanAlias);
     }
@@ -796,7 +769,7 @@ export class CodexService {
 
   async deleteProfile(alias: string): Promise<boolean> {
     const cleanAlias = this.validateAlias(alias);
-    return this.keychain.deleteGenericPassword(CODEX_KEYCHAIN_SERVICE, `${CODEX_PROFILE_PREFIX}${cleanAlias}`);
+    return this.profileStore.deleteProfile('codex', cleanAlias);
   }
 
   async getBestProfile(): Promise<CodexProfileWithQuota | null> {

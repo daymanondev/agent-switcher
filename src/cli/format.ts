@@ -132,7 +132,7 @@ export function formatActiveStatus(
   quota?: UnifiedQuotaSummary
 ): string {
   if (!active) {
-    return 'No active Antigravity profile found in Keychain (`gemini:antigravity`).\n';
+    return 'No active Antigravity profile found.\n';
   }
 
   const lines = [
@@ -255,11 +255,11 @@ export function formatHelp(): string {
     'Usage: agy-switcher [codex] [command] [options]',
     '',
     'Commands:',
-    '  save <alias> [--force|-f]   Save active Keychain session as a named profile',
+    '  save <alias> [--force|-f]   Save active session as a named profile',
     '  ls [--json] [--no-quota]    List saved profiles with tier, 5h & weekly quotas',
     '  use <alias>                 Switch active session to saved profile',
     '  best [--dry-run]            Select and switch to the profile with highest quota',
-    '  rm <alias>                  Remove a saved profile from Keychain',
+    '  rm <alias>                  Remove a saved profile',
     '  status                      Show active session and live quota summary',
     '  (no command in TTY)         Launch interactive profile picker',
     '',

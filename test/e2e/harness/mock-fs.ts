@@ -6,6 +6,7 @@ export class MockFs {
   private readonly homeDir: string;
   private readonly geminiDir: string;
   private readonly fallbackTokenPath: string;
+  private readonly profilesDir: string;
 
   constructor(customHome?: string) {
     if (customHome) {
@@ -15,6 +16,7 @@ export class MockFs {
     }
     this.geminiDir = path.join(this.homeDir, '.gemini');
     this.fallbackTokenPath = path.join(this.geminiDir, 'jetski-standalone-oauth-token');
+    this.profilesDir = path.join(this.homeDir, '.config', 'agy-switcher', 'profiles');
   }
 
   public getHomeDir(): string {
@@ -74,6 +76,66 @@ export class MockFs {
   public removeFallback(): void {
     if (this.existsFallback()) {
       fs.unlinkSync(this.fallbackTokenPath);
+    }
+  }
+
+  public getProfilesDir(): string {
+    return this.profilesDir;
+  }
+
+  public getProfilePath(provider: string, alias: string): string {
+    return path.join(this.profilesDir, provider, `${alias}.json`);
+  }
+
+  public setProfile(provider: string, alias: string, payloadOrRaw: any, mode: number = 0o600): void {
+    const profilePath = this.getProfilePath(provider, alias);
+    const dir = path.dirname(profilePath);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const content =
+      typeof payloadOrRaw === 'string'
+        ? payloadOrRaw
+        : `${JSON.stringify(payloadOrRaw, null, 2)}\n`;
+    fs.writeFileSync(profilePath, content, { mode, encoding: 'utf8' });
+    try {
+      fs.chmodSync(profilePath, mode);
+    } catch {
+      // ignore
+    }
+  }
+
+  public getProfileRaw(provider: string, alias: string): string | null {
+    const profilePath = this.getProfilePath(provider, alias);
+    if (!fs.existsSync(profilePath)) {
+      return null;
+    }
+    return fs.readFileSync(profilePath, 'utf8');
+  }
+
+  public getProfile(provider: string, alias: string): any | null {
+    const raw = this.getProfileRaw(provider, alias);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  public listProfiles(provider: string): string[] {
+    const dir = path.join(this.profilesDir, provider);
+    if (!fs.existsSync(dir)) return [];
+    return fs
+      .readdirSync(dir)
+      .filter((f) => !f.startsWith('.') && f.endsWith('.json'))
+      .map((f) => f.slice(0, -'.json'.length))
+      .sort();
+  }
+
+  public removeProfilesDir(): void {
+    try {
+      fs.rmSync(this.profilesDir, { recursive: true, force: true });
+    } catch {
+      // ignore
     }
   }
 

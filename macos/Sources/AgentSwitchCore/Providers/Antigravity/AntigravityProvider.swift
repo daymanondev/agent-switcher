@@ -11,6 +11,7 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
     public let supportsAPIKey: Bool = false
 
     private let keychain: KeychainServicing
+    private let profileStore: ProfileStoring
     private let fallbackFileURL: URL
     private let cliTokenFileURL: URL?
     private let transport: HTTPTransport
@@ -19,6 +20,7 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
 
     public init(
         keychain: KeychainServicing = MacKeychainService(),
+        profileStore: ProfileStoring = FileProfileStore(),
         fallbackFileURL: URL? = nil,
         cliTokenFileURL: URL? = nil,
         transport: HTTPTransport = URLSessionHTTPTransport(),
@@ -26,6 +28,7 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
         usageRunner: AgyUsageRunning = LocalAgyCLIUsageRunner()
     ) {
         self.keychain = keychain
+        self.profileStore = profileStore
         self.fallbackFileURL = fallbackFileURL ?? Self.defaultFallbackFileURL()
         self.cliTokenFileURL = cliTokenFileURL ?? (fallbackFileURL == nil ? Self.defaultCLITokenFileURL() : nil)
         self.transport = transport
@@ -47,14 +50,10 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
     }
 
     public func getActiveSession() async throws -> ActiveSessionInfo? {
-        guard let raw = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: Self.primaryAccount
-        ) else {
+        guard let payload = await readActivePayload() else {
             return nil
         }
 
-        let payload = try KeyringCodec.decode(raw, as: AntigravityPayload.self)
         let profiles = (try? await listProfiles()) ?? []
         let matched = profiles.first(where: { $0.isActive })
 
@@ -67,32 +66,15 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
     }
 
     public func listProfiles() async throws -> [AccountProfileSummary] {
-        let accounts = try await keychain.listAccounts(
-            service: Self.keychainService,
-            prefix: Self.profilePrefix
-        )
-
-        let activePayload: AntigravityPayload?
-        if let rawActive = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: Self.primaryAccount
-        ) {
-            activePayload = try? KeyringCodec.decode(rawActive, as: AntigravityPayload.self)
-        } else {
-            activePayload = nil
-        }
+        let aliases = try profileStore.listAliases(provider: .antigravity)
+        let activePayload = await readActivePayload()
 
         var summaries: [AccountProfileSummary] = []
-        for account in accounts {
-            guard account.hasPrefix(Self.profilePrefix) else { continue }
-            let alias = String(account.dropFirst(Self.profilePrefix.count))
-            guard let secret = try await keychain.findGenericPassword(
-                service: Self.keychainService,
-                account: account
-            ) else { continue }
-
+        for alias in aliases {
             do {
-                let payload = try KeyringCodec.decode(secret, as: AntigravityPayload.self)
+                guard let payload = try profileStore.load(AntigravityPayload.self, provider: .antigravity, alias: alias) else {
+                    continue
+                }
                 let isActive = activePayload.map { isPayloadMatching($0, payload) } ?? false
                 summaries.append(AccountProfileSummary(
                     provider: .antigravity,
@@ -178,27 +160,16 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
 
     public func saveActiveProfile(alias: String, force: Bool = false) async throws -> AccountProfileSummary {
         let cleanAlias = try AliasValidator.validate(alias)
-        let account = "\(Self.profilePrefix)\(cleanAlias)"
 
-        if !force, try await keychain.findGenericPassword(service: Self.keychainService, account: account) != nil {
+        if !force, try profileStore.profileExists(provider: .antigravity, alias: cleanAlias) {
             throw AgentSwitchError.profileAlreadyExists(cleanAlias)
         }
 
-        guard let rawActive = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: Self.primaryAccount
-        ) else {
+        guard let payload = await readActivePayload() else {
             throw AgentSwitchError.noActiveSession(.antigravity)
         }
 
-        let payload = try KeyringCodec.decode(rawActive, as: AntigravityPayload.self)
-        let encoded = try KeyringCodec.encode(payload)
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: account,
-            secret: encoded,
-            updateExisting: true
-        )
+        try profileStore.save(payload, provider: .antigravity, alias: cleanAlias)
 
         return AccountProfileSummary(
             provider: .antigravity,
@@ -223,8 +194,7 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
         }
 
         let cleanAlias = try AliasValidator.validate(alias)
-        let account = "\(Self.profilePrefix)\(cleanAlias)"
-        if !force, try await keychain.findGenericPassword(service: Self.keychainService, account: account) != nil {
+        if !force, try profileStore.profileExists(provider: .antigravity, alias: cleanAlias) {
             throw AgentSwitchError.profileAlreadyExists(cleanAlias)
         }
 
@@ -232,13 +202,7 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
             options: signInOptions,
             onPendingSignIn: onPendingSignIn
         )
-        let encoded = try KeyringCodec.encode(payload)
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: account,
-            secret: encoded,
-            updateExisting: true
-        )
+        try profileStore.save(payload, provider: .antigravity, alias: cleanAlias)
 
         return AccountProfileSummary(
             provider: .antigravity,
@@ -254,16 +218,11 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
 
     public func switchProfile(alias: String) async throws -> SwitchResult {
         let cleanAlias = try AliasValidator.validate(alias)
-        let account = "\(Self.profilePrefix)\(cleanAlias)"
-        guard let secret = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: account
-        ) else {
+        guard var payload = try profileStore.load(AntigravityPayload.self, provider: .antigravity, alias: cleanAlias) else {
             throw AgentSwitchError.profileNotFound(cleanAlias)
         }
 
         let previousAlias = (try? await getActiveSession())?.matchedAlias
-        var payload = try KeyringCodec.decode(secret, as: AntigravityPayload.self)
         if payload.auth_method == nil || payload.auth_method == "oauth" {
             payload.auth_method = "consumer"
         }
@@ -305,10 +264,7 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
 
     public func deleteProfile(alias: String) async throws -> Bool {
         let cleanAlias = try AliasValidator.validate(alias)
-        return try await keychain.deleteGenericPassword(
-            service: Self.keychainService,
-            account: "\(Self.profilePrefix)\(cleanAlias)"
-        )
+        return try profileStore.deleteProfile(provider: .antigravity, alias: cleanAlias)
     }
 
     public func renameProfile(from oldAlias: String, to newAlias: String) async throws -> AccountProfileSummary {
@@ -321,27 +277,12 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
             return existing
         }
 
-        let oldAccount = "\(Self.profilePrefix)\(cleanOld)"
-        let newAccount = "\(Self.profilePrefix)\(cleanNew)"
-
-        guard let secret = try await keychain.findGenericPassword(service: Self.keychainService, account: oldAccount) else {
-            throw AgentSwitchError.profileNotFound(cleanOld)
+        try profileStore.renameProfile(provider: .antigravity, from: cleanOld, to: cleanNew)
+        guard let payload = try profileStore.load(AntigravityPayload.self, provider: .antigravity, alias: cleanNew) else {
+            throw AgentSwitchError.profileNotFound(cleanNew)
         }
-        if try await keychain.findGenericPassword(service: Self.keychainService, account: newAccount) != nil {
-            throw AgentSwitchError.profileAlreadyExists(cleanNew)
-        }
-
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: newAccount,
-            secret: secret,
-            updateExisting: true
-        )
-        _ = try await keychain.deleteGenericPassword(service: Self.keychainService, account: oldAccount)
-
-        let payload = try KeyringCodec.decode(secret, as: AntigravityPayload.self)
-        let activeSession = try? await getActiveSession()
-        let isActive = activeSession?.email == payload.id_token_email
+        let activePayload = await readActivePayload()
+        let isActive = activePayload.map { isPayloadMatching($0, payload) } ?? false
 
         return AccountProfileSummary(
             provider: .antigravity,
@@ -355,12 +296,10 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
     }
 
     private func fetchQuota(forAlias alias: String) async throws -> AccountQuota {
-        let account = "\(Self.profilePrefix)\(alias)"
-        guard let secret = try await keychain.findGenericPassword(service: Self.keychainService, account: account) else {
+        guard var payload = try profileStore.load(AntigravityPayload.self, provider: .antigravity, alias: alias) else {
             throw AgentSwitchError.profileNotFound(alias)
         }
 
-        var payload = try KeyringCodec.decode(secret, as: AntigravityPayload.self)
         if let fresh = try? await oauthService.ensureFreshPayload(payload, bufferSeconds: 60) {
             payload = fresh
         }
@@ -408,6 +347,26 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
             quotaSummary: summaryResp,
             userQuota: quotaResp
         )
+    }
+
+    private func readActivePayload() async -> AntigravityPayload? {
+        if let raw = try? await keychain.findGenericPassword(
+            service: Self.keychainService,
+            account: Self.primaryAccount
+        ),
+           let payload = try? KeyringCodec.decode(raw, as: AntigravityPayload.self) {
+            return payload
+        }
+
+        let candidates = [cliTokenFileURL, fallbackFileURL].compactMap { $0 }
+        for url in candidates {
+            if let data = try? Data(contentsOf: url),
+               let raw = String(data: data, encoding: .utf8),
+               let payload = try? KeyringCodec.decode(raw, as: AntigravityPayload.self) {
+                return payload
+            }
+        }
+        return nil
     }
 
     private func isPayloadMatching(_ a: AntigravityPayload, _ b: AntigravityPayload) -> Bool {

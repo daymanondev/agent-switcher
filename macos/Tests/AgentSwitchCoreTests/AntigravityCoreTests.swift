@@ -99,6 +99,8 @@ final class AntigravityCoreTests: XCTestCase {
     func testAntigravityProviderSaveUseListAndFallbackPermissions() async throws {
         let tempDir = try TestFixtures.tempDirectory(prefix: "agy-provider")
         defer { try? FileManager.default.removeItem(at: tempDir) }
+        let profilesDir = tempDir.appendingPathComponent("profiles")
+        let profileStore = FileProfileStore(baseDirectoryURL: profilesDir)
         let fallbackURL = tempDir.appendingPathComponent("jetski-standalone-oauth-token")
         let cliTokenURL = tempDir.appendingPathComponent("antigravity-cli").appendingPathComponent("antigravity-oauth-token")
 
@@ -121,6 +123,7 @@ final class AntigravityCoreTests: XCTestCase {
 
         let provider = AntigravityProvider(
             keychain: keychain,
+            profileStore: profileStore,
             fallbackFileURL: fallbackURL,
             cliTokenFileURL: cliTokenURL,
             transport: MockHTTPTransport { _ in HTTPResponse(statusCode: 200, body: Data()) },
@@ -130,6 +133,11 @@ final class AntigravityCoreTests: XCTestCase {
         let saved = try await provider.saveActiveProfile(alias: "work1", force: false)
         XCTAssertEqual(saved.alias, "work1")
         XCTAssertEqual(saved.email, "one@example.com")
+
+        let savedFileURL = profilesDir.appendingPathComponent("antigravity").appendingPathComponent("work1.json")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: savedFileURL.path))
+        let savedFileAttrs = try FileManager.default.attributesOfItem(atPath: savedFileURL.path)
+        XCTAssertEqual((savedFileAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
 
         // Overwrite primary with a second account and save as work2
         let secondPayload = AntigravityPayload(

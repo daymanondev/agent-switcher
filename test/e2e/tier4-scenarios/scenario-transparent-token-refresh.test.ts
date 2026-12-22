@@ -20,7 +20,7 @@ describe('Tier 4 Scenario 3: Transparent Expired Token Renewal Workflow', () => 
   beforeEach(async () => {
     ctx = await createTestContext();
     const raw = `go-keyring-base64:${Buffer.from(JSON.stringify(expiredPayload)).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:dev', raw);
+    ctx.fs.setProfile('antigravity', 'dev', expiredPayload);
     ctx.keychain.setItem('gemini', 'antigravity', raw);
   });
 
@@ -28,7 +28,7 @@ describe('Tier 4 Scenario 3: Transparent Expired Token Renewal Workflow', () => 
     await ctx.teardown();
   });
 
-  it('Step 1: verify profile in Keychain has an expired access_token', () => {
+  it('Step 1: verify saved profile has an expired access_token', () => {
     assert.equal(isTokenExpired(expiredPayload.token), true);
   });
 

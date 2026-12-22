@@ -11,6 +11,7 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
     public let supportsAPIKey: Bool = false
 
     private let keychain: KeychainServicing
+    private let profileStore: ProfileStoring
     private let activeAccountName: String
     private let claudeJSONURL: URL
     private let transport: HTTPTransport
@@ -19,6 +20,7 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
 
     public init(
         keychain: KeychainServicing = MacKeychainService(),
+        profileStore: ProfileStoring = FileProfileStore(),
         activeAccountName: String = NSUserName(),
         claudeJSONURL: URL? = nil,
         transport: HTTPTransport = URLSessionHTTPTransport(),
@@ -26,6 +28,7 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
         usageClient: ClaudeUsageClient? = nil
     ) {
         self.keychain = keychain
+        self.profileStore = profileStore
         self.activeAccountName = activeAccountName
         self.claudeJSONURL = claudeJSONURL ?? Self.defaultClaudeJSONURL()
         self.transport = transport
@@ -55,23 +58,15 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
     }
 
     public func listProfiles() async throws -> [AccountProfileSummary] {
-        let accounts = try await keychain.listAccounts(
-            service: Self.keychainService,
-            prefix: Self.profilePrefix
-        )
+        let aliases = try profileStore.listAliases(provider: .claude)
         let activePayload = try? await readActiveCredential()
 
         var summaries: [AccountProfileSummary] = []
-        for account in accounts {
-            guard account.hasPrefix(Self.profilePrefix) else { continue }
-            let alias = String(account.dropFirst(Self.profilePrefix.count))
-            guard let secret = try await keychain.findGenericPassword(
-                service: Self.keychainService,
-                account: account
-            ) else { continue }
-
+        for alias in aliases {
             do {
-                let payload = try KeyringCodec.decode(secret, as: ClaudeProfilePayload.self)
+                guard let payload = try profileStore.load(ClaudeProfilePayload.self, provider: .claude, alias: alias) else {
+                    continue
+                }
                 let isActive = activePayload.map { isPayloadMatching($0, payload) } ?? false
                 let planLabel = ClaudeQuotaNormalizer.formatPlanDisplayName(
                     subscriptionType: payload.claudeAiOauth.subscriptionType,
@@ -134,28 +129,16 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
 
     public func saveActiveProfile(alias rawAlias: String, force: Bool) async throws -> AccountProfileSummary {
         let alias = try AliasValidator.validate(rawAlias)
-        let keyAccount = "\(Self.profilePrefix)\(alias)"
 
-        if !force {
-            if let _ = try await keychain.findGenericPassword(
-                service: Self.keychainService,
-                account: keyAccount
-            ) {
-                throw AgentSwitchError.profileAlreadyExists(alias)
-            }
+        if !force, try profileStore.profileExists(provider: .claude, alias: alias) {
+            throw AgentSwitchError.profileAlreadyExists(alias)
         }
 
         guard let activePayload = try await readActiveCredential() else {
             throw AgentSwitchError.noActiveSession(.claude)
         }
 
-        let encoded = try KeyringCodec.encode(activePayload)
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: keyAccount,
-            secret: encoded,
-            updateExisting: true
-        )
+        try profileStore.save(activePayload, provider: .claude, alias: alias)
 
         return AccountProfileSummary(
             provider: .claude,
@@ -178,15 +161,9 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
         onPendingSignIn: PendingSignInReporter? = nil
     ) async throws -> AccountProfileSummary {
         let alias = try AliasValidator.validate(rawAlias)
-        let keyAccount = "\(Self.profilePrefix)\(alias)"
 
-        if !force {
-            if let _ = try await keychain.findGenericPassword(
-                service: Self.keychainService,
-                account: keyAccount
-            ) {
-                throw AgentSwitchError.profileAlreadyExists(alias)
-            }
+        if !force, try profileStore.profileExists(provider: .claude, alias: alias) {
+            throw AgentSwitchError.profileAlreadyExists(alias)
         }
 
         let payload: ClaudeProfilePayload
@@ -200,13 +177,7 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
             throw AgentSwitchError.invalidAPIKey
         }
 
-        let encoded = try KeyringCodec.encode(payload)
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: keyAccount,
-            secret: encoded,
-            updateExisting: true
-        )
+        try profileStore.save(payload, provider: .claude, alias: alias)
 
         return AccountProfileSummary(
             provider: .claude,
@@ -224,16 +195,11 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
 
     public func switchProfile(alias rawAlias: String) async throws -> SwitchResult {
         let alias = try AliasValidator.validate(rawAlias)
-        let keyAccount = "\(Self.profilePrefix)\(alias)"
 
-        guard let secret = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: keyAccount
-        ) else {
+        guard let payload = try profileStore.load(ClaudeProfilePayload.self, provider: .claude, alias: alias) else {
             throw AgentSwitchError.profileNotFound(alias)
         }
 
-        let payload = try KeyringCodec.decode(secret, as: ClaudeProfilePayload.self)
         let previous = try? await getActiveSession()
 
         try await writeActiveCredential(payload)
@@ -269,41 +235,24 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
 
     public func deleteProfile(alias rawAlias: String) async throws -> Bool {
         let alias = try AliasValidator.validate(rawAlias)
-        return try await keychain.deleteGenericPassword(
-            service: Self.keychainService,
-            account: "\(Self.profilePrefix)\(alias)"
-        )
+        return try profileStore.deleteProfile(provider: .claude, alias: alias)
     }
 
     public func renameProfile(from rawOld: String, to rawNew: String) async throws -> AccountProfileSummary {
         let oldAlias = try AliasValidator.validate(rawOld)
         let newAlias = try AliasValidator.validate(rawNew)
-        let oldAccount = "\(Self.profilePrefix)\(oldAlias)"
-        let newAccount = "\(Self.profilePrefix)\(newAlias)"
 
-        guard let secret = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: oldAccount
-        ) else {
-            throw AgentSwitchError.profileNotFound(oldAlias)
+        if oldAlias == newAlias {
+            guard let existing = (try await listProfiles()).first(where: { $0.alias == oldAlias }) else {
+                throw AgentSwitchError.profileNotFound(oldAlias)
+            }
+            return existing
         }
 
-        if let _ = try await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: newAccount
-        ) {
-            throw AgentSwitchError.profileAlreadyExists(newAlias)
+        try profileStore.renameProfile(provider: .claude, from: oldAlias, to: newAlias)
+        guard let payload = try profileStore.load(ClaudeProfilePayload.self, provider: .claude, alias: newAlias) else {
+            throw AgentSwitchError.profileNotFound(newAlias)
         }
-
-        try await keychain.addGenericPassword(
-            service: Self.keychainService,
-            account: newAccount,
-            secret: secret,
-            updateExisting: false
-        )
-        _ = try await keychain.deleteGenericPassword(service: Self.keychainService, account: oldAccount)
-
-        let payload = try KeyringCodec.decode(secret, as: ClaudeProfilePayload.self)
         let activePayload = try? await readActiveCredential()
         return AccountProfileSummary(
             provider: .claude,
@@ -322,25 +271,13 @@ public final class ClaudeProvider: AccountProvider, @unchecked Sendable {
     // MARK: - Private Helpers
 
     private func enrichWithQuota(profile: AccountProfileSummary) async -> AccountProfileSummary {
-        let account = "\(Self.profilePrefix)\(profile.alias)"
-        guard let secret = try? await keychain.findGenericPassword(
-            service: Self.keychainService,
-            account: account
-        ),
-        let payload = try? KeyringCodec.decode(secret, as: ClaudeProfilePayload.self) else {
+        guard let payload = try? profileStore.load(ClaudeProfilePayload.self, provider: .claude, alias: profile.alias) else {
             return profile
         }
 
         do {
             let response = try await usageClient.fetchUsage(payload: payload) { refreshed in
-                if let encoded = try? KeyringCodec.encode(refreshed) {
-                    try? await self.keychain.addGenericPassword(
-                        service: Self.keychainService,
-                        account: account,
-                        secret: encoded,
-                        updateExisting: true
-                    )
-                }
+                try? self.profileStore.save(refreshed, provider: .claude, alias: profile.alias)
                 if profile.isActive {
                     try? await self.writeActiveCredential(refreshed)
                 }

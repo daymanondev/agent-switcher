@@ -297,7 +297,7 @@ export function createPluginHandlers(deps?: PluginHandlersDeps) {
         if (!deleted) {
           return {
             ok: false as const,
-            error: `Profile '${alias}' not found in Keychain`,
+            error: `Profile '${alias}' not found`,
           };
         }
         return {

@@ -106,7 +106,7 @@ public struct PopoverRootView: View {
             }
         } message: {
             if let candidate = deleteCandidate {
-                Text("This removes the saved \(candidate.provider.displayName) snapshot \"\(candidate.alias)\" from macOS Keychain.")
+                Text("This removes the saved \(candidate.provider.displayName) snapshot \"\(candidate.alias)\" from local storage.")
             }
         }
     }

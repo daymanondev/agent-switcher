@@ -1,5 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import * as fs from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import {
   calculateProfileScore,
   getLowestBucketResetTime,
@@ -253,6 +256,8 @@ describe('Best Scorer & Ranking Engine (Unit Tests)', () => {
   });
 
   it('9. ProfileService.getProfileQuota, listProfilesWithQuota, and useBestProfile integration', async () => {
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-scorer-test-'));
+    const profilesDir = path.join(tmpDir, 'profiles');
     const storage = new Map<string, string>();
 
     const mockKeychain: IKeychainService = {
@@ -289,10 +294,7 @@ describe('Best Scorer & Ranking Engine (Unit Tests)', () => {
       id_token_email: 'accountB@gmail.com',
     };
 
-    // Store in keychain
-    storage.set('gemini:antigravity-profile:profile-a', encodeKeyringPayload(payloadA));
-    storage.set('gemini:antigravity-profile:profile-b', encodeKeyringPayload(payloadB));
-    // Set profile-a as currently active
+    // Set profile-a as currently active in Keychain
     storage.set('gemini:antigravity', encodeKeyringPayload(payloadA));
 
     // Mock CloudCodeClient
@@ -338,8 +340,11 @@ describe('Best Scorer & Ranking Engine (Unit Tests)', () => {
     const client = new CloudCodeClient({ fetchFn: mockFetch });
     const profileService = new ProfileService({
       keychain: mockKeychain,
-      fallbackPath: '/tmp/test-jetski-fallback-token',
+      profilesDir,
+      fallbackPath: path.join(tmpDir, 'test-jetski-fallback-token'),
     });
+    await profileService.saveProfileWithPayload('profile-a', payloadA);
+    await profileService.saveProfileWithPayload('profile-b', payloadB);
 
     // 1. getProfileQuota
     const quotaA = await profileService.getProfileQuota('profile-a', client);
@@ -368,6 +373,8 @@ describe('Best Scorer & Ranking Engine (Unit Tests)', () => {
     assert.ok(activeSecret);
     const parsedActive = parseKeyringPayload(activeSecret);
     assert.equal(parsedActive.token.refresh_token, '1//refresh-b');
+
+    await fs.rm(tmpDir, { recursive: true, force: true });
   });
 
   it('10. scores and ranks profiles using gemini5h/geminiWeekly when present while preserving claude5h/claudeWeekly', () => {

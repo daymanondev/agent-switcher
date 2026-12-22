@@ -47,11 +47,12 @@ final class GeminiCLICoreTests: XCTestCase {
     }
 
     func testGeminiCLIProviderSaveSwitchRefreshAndScriptDiscovery() async throws {
-        let keychain = InMemoryKeychainService()
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("gemini-cli-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
+        let profilesDir = tempDir.appendingPathComponent("profiles")
+        let profileStore = FileProfileStore(baseDirectoryURL: profilesDir)
 
         let oauthCredsURL = tempDir.appendingPathComponent("oauth_creds.json")
         let googleAccountsURL = tempDir.appendingPathComponent("google_accounts.json")
@@ -92,12 +93,7 @@ final class GeminiCLICoreTests: XCTestCase {
             expiry_date: expiredMs,
             email: "personal@example.com"
         )
-        try await keychain.addGenericPassword(
-            service: GeminiCLIProvider.keychainService,
-            account: "\(GeminiCLIProvider.profilePrefix)personal",
-            secret: try KeyringCodec.encode(personalPayload),
-            updateExisting: true
-        )
+        try profileStore.save(personalPayload, provider: .gemini, alias: "personal")
 
         let transport = MockHTTPTransport { request in
             let url = request.url?.absoluteString ?? ""
@@ -146,7 +142,7 @@ final class GeminiCLICoreTests: XCTestCase {
         )
         let usageClient = GeminiCLIUsageClient(transport: transport, oauthService: oauthService)
         let provider = GeminiCLIProvider(
-            keychain: keychain,
+            profileStore: profileStore,
             oauthCredsURL: oauthCredsURL,
             googleAccountsURL: googleAccountsURL,
             transport: transport,
@@ -157,6 +153,10 @@ final class GeminiCLICoreTests: XCTestCase {
         let savedWork = try await provider.saveActiveProfile(alias: "work", force: false)
         XCTAssertEqual(savedWork.email, "work@example.com")
         XCTAssertTrue(savedWork.isActive)
+
+        let savedWorkURL = profilesDir.appendingPathComponent("gemini").appendingPathComponent("work.json")
+        let savedWorkAttrs = try FileManager.default.attributesOfItem(atPath: savedWorkURL.path)
+        XCTAssertEqual((savedWorkAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
 
         let best = try await provider.switchToBest()
         XCTAssertEqual(best.alias, "personal")

@@ -24,6 +24,7 @@ export async function createTestContext(): Promise<TestContext> {
     PATH: process.env.PATH,
     AGY_SECURITY_BIN: process.env.AGY_SECURITY_BIN,
     AGY_MOCK_KEYCHAIN_DB: process.env.AGY_MOCK_KEYCHAIN_DB,
+    AGY_PROFILES_DIR: process.env.AGY_PROFILES_DIR,
     AGY_API_BASE_URL: process.env.AGY_API_BASE_URL,
     AGY_TOKEN_URL: process.env.AGY_TOKEN_URL,
     AGY_OAUTH_CLIENT_ID: process.env.AGY_OAUTH_CLIENT_ID,
@@ -33,6 +34,7 @@ export async function createTestContext(): Promise<TestContext> {
   process.env.HOME = fs.getHomeDir();
   process.env.AGY_SECURITY_BIN = keychain.getSecurityBinPath();
   process.env.AGY_MOCK_KEYCHAIN_DB = keychain.getDbPath();
+  process.env.AGY_PROFILES_DIR = fs.getProfilesDir();
   process.env.AGY_API_BASE_URL = serverUrl;
   process.env.AGY_TOKEN_URL = `${serverUrl}/token`;
   process.env.AGY_OAUTH_CLIENT_ID = 'test-oauth-client-id';
@@ -48,6 +50,7 @@ export async function createTestContext(): Promise<TestContext> {
       keychain.clear();
       server.resetToDefaults();
       fs.removeFallback();
+      fs.removeProfilesDir();
     },
     async teardown() {
       await server.stop();
@@ -66,6 +69,9 @@ export async function createTestContext(): Promise<TestContext> {
 
       if (origEnv.AGY_MOCK_KEYCHAIN_DB !== undefined) process.env.AGY_MOCK_KEYCHAIN_DB = origEnv.AGY_MOCK_KEYCHAIN_DB;
       else delete process.env.AGY_MOCK_KEYCHAIN_DB;
+
+      if (origEnv.AGY_PROFILES_DIR !== undefined) process.env.AGY_PROFILES_DIR = origEnv.AGY_PROFILES_DIR;
+      else delete process.env.AGY_PROFILES_DIR;
 
       if (origEnv.AGY_API_BASE_URL !== undefined) process.env.AGY_API_BASE_URL = origEnv.AGY_API_BASE_URL;
       else delete process.env.AGY_API_BASE_URL;

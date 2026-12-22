@@ -156,6 +156,7 @@ public struct SettingsView: View {
     }
 
     private var diagnosticsTab: some View {
+        let profilesDir = FileProfileStore.defaultBaseDirectoryURL()
         let agyBin = AntigravityOAuthService.findAgyBinaryPath() ?? "Not detected"
         let oauthConfig = AntigravityOAuthConfig.defaultOAuthConfigURL().path
         let agyFallback = AntigravityProvider.defaultFallbackFileURL().path
@@ -166,17 +167,28 @@ public struct SettingsView: View {
 
         return Form {
             Section("Storage & Paths") {
-                LabeledContent("Antigravity Keychain Service", value: AntigravityProvider.keychainService)
+                LabeledContent("Saved Profiles Directory") {
+                    HStack(spacing: 8) {
+                        Text(profilesDir.path)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Button("Reveal in Finder") {
+                            try? FileManager.default.createDirectory(at: profilesDir, withIntermediateDirectories: true)
+                            NSWorkspace.shared.activateFileViewerSelecting([profilesDir])
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                LabeledContent("Antigravity Active Slot", value: "\(AntigravityProvider.keychainService):\(AntigravityProvider.primaryAccount)")
                 LabeledContent("Antigravity Fallback File", value: agyFallback)
                 LabeledContent("Antigravity OAuth Cache", value: oauthConfig)
                 LabeledContent("Detected `agy` Binary", value: agyBin)
                 LabeledContent("Antigravity Usage Source", value: LocalAgyCLIUsageRunner.lastDiagnosticStatus)
-                LabeledContent("Codex Keychain Service", value: CodexProvider.keychainService)
                 LabeledContent("Codex Active Auth File", value: codexAuth)
-                LabeledContent("Claude Keychain Service", value: ClaudeProvider.keychainService)
                 LabeledContent("Claude Active Slot", value: ClaudeProvider.activeKeychainService)
                 LabeledContent("Claude Metadata File", value: claudeMeta)
-                LabeledContent("Gemini CLI Keychain Service", value: GeminiCLIProvider.keychainService)
                 LabeledContent("Gemini CLI Creds File", value: geminiCreds)
                 LabeledContent("Detected Gemini CLI OAuth Script", value: geminiScript)
             }
@@ -184,7 +196,7 @@ public struct SettingsView: View {
             Section("About") {
                 LabeledContent("Application", value: "Agent Switch")
                 LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0")
-                LabeledContent("Keychain Contract", value: "go-keyring-base64 (CLI & Paseo compatible)")
+                LabeledContent("Profile Storage", value: "Local JSON files (0600, CLI & Paseo compatible)")
             }
         }
         .formStyle(.grouped)

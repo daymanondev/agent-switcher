@@ -95,6 +95,7 @@ describe('CLI Argument Parser & Commands', () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-cli-test-'));
     service = new ProfileService({
       keychain,
+      profilesDir: path.join(tmpDir, 'profiles'),
       fallbackPath: path.join(tmpDir, 'jetski-standalone-oauth-token'),
     });
 
@@ -190,11 +191,7 @@ describe('CLI Argument Parser & Commands', () => {
     );
     assert.match(saveOut.getStdout(), /Saved current profile as 'pro1'/);
 
-    await keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      `${PROFILE_ACCOUNT_PREFIX}pro2`,
-      encodeKeyringPayload(payloadB)
-    );
+    await service.saveProfileWithPayload('pro2', payloadB);
 
     const lsOut = makeIo();
     assert.equal(
@@ -234,16 +231,8 @@ describe('CLI Argument Parser & Commands', () => {
 
   it('supports interactive picker selection and best shortcut in TTY mode', async () => {
     await keychain.addGenericPassword(KEYCHAIN_SERVICE, PRIMARY_ACCOUNT, encodeKeyringPayload(payloadA));
-    await keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      `${PROFILE_ACCOUNT_PREFIX}pro1`,
-      encodeKeyringPayload(payloadA)
-    );
-    await keychain.addGenericPassword(
-      KEYCHAIN_SERVICE,
-      `${PROFILE_ACCOUNT_PREFIX}pro2`,
-      encodeKeyringPayload(payloadB)
-    );
+    await service.saveProfileWithPayload('pro1', payloadA);
+    await service.saveProfileWithPayload('pro2', payloadB);
 
     const ttyOut = makeIo(true);
     const code = await runCli([], {

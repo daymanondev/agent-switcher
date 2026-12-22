@@ -71,6 +71,7 @@ class MockKeychainService implements IKeychainService {
 describe('Profile Service', () => {
   let mockKeychain: MockKeychainService;
   let tempDir: string;
+  let profilesDir: string;
   let testFallbackPath: string;
   let profileService: ProfileService;
 
@@ -101,9 +102,11 @@ describe('Profile Service', () => {
   beforeEach(async () => {
     mockKeychain = new MockKeychainService();
     tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-profile-test-'));
+    profilesDir = path.join(tempDir, 'profiles');
     testFallbackPath = path.join(tempDir, 'jetski-standalone-oauth-token');
     profileService = new ProfileService({
       keychain: mockKeychain,
+      profilesDir,
       fallbackPath: testFallbackPath,
     });
   });
@@ -135,6 +138,14 @@ describe('Profile Service', () => {
       assert.equal(active.isActive, true);
       assert.equal(active.payload.token.access_token, 'ya29.work-access');
     });
+    it('falls back to fallback token file when primary Keychain slot is empty', async () => {
+      await fs.writeFile(testFallbackPath, JSON.stringify(payloadWork), { mode: 0o600 });
+
+      const active = await profileService.getActiveProfile();
+      assert.ok(active);
+      assert.equal(active.email, 'work@company.com');
+      assert.equal(active.payload.token.access_token, 'ya29.work-access');
+    });
   });
 
   describe('saveProfile', () => {
@@ -150,17 +161,16 @@ describe('Profile Service', () => {
       assert.equal(saved.email, 'work@company.com');
       assert.equal(saved.isActive, true);
 
-      const storedSecret = await mockKeychain.findGenericPassword(
-        KEYCHAIN_SERVICE,
-        `${PROFILE_ACCOUNT_PREFIX}work`
-      );
-      assert.ok(storedSecret);
+      const profilePath = path.join(profilesDir, 'antigravity', 'work.json');
+      const storedFile = await fs.readFile(profilePath, 'utf8');
+      assert.equal((JSON.parse(storedFile) as AntigravityPayload).id_token_email, 'work@company.com');
+      assert.equal((await fs.stat(profilePath)).mode & 0o777, 0o600);
     });
 
-    it('throws error when saving with no active profile in Keychain', async () => {
+    it('throws error when saving with no active profile', async () => {
       await assert.rejects(
         () => profileService.saveProfile('orphan'),
-        /No active profile found in Keychain to save/
+        /No active profile found to save/
       );
     });
 
@@ -293,6 +303,7 @@ describe('Profile Service', () => {
       const cliTokenPath = path.join(tempDir, 'antigravity-cli', 'antigravity-oauth-token');
       const dualService = new ProfileService({
         keychain: mockKeychain,
+        profilesDir,
         fallbackPath: testFallbackPath,
         cliTokenPath,
       });
@@ -316,6 +327,47 @@ describe('Profile Service', () => {
       assert.equal(fallbackParsed.auth_method, 'consumer');
       assert.equal(cliParsed.auth_method, 'consumer');
       assert.equal((await fs.stat(cliTokenPath)).mode & 0o777, 0o600);
+    });
+
+    it('succeeds when Keychain is locked by prioritizing on-disk token files', async () => {
+      const cliTokenPath = path.join(tempDir, 'antigravity-cli', 'antigravity-oauth-token');
+      const lockedKeychain: IKeychainService = {
+        async findGenericPassword() {
+          throw new KeychainError('User interaction is not allowed', 36);
+        },
+        async addGenericPassword() {
+          throw new KeychainError('User interaction is not allowed', 36);
+        },
+        async deleteGenericPassword() {
+          return false;
+        },
+        async listAccounts() {
+          return [];
+        },
+      };
+      const headlessService = new ProfileService({
+        keychain: lockedKeychain,
+        profilesDir,
+        fallbackPath: testFallbackPath,
+        cliTokenPath,
+      });
+
+      await headlessService.saveProfileWithPayload('work', payloadWork);
+      await headlessService.saveProfileWithPayload('personal', payloadPersonal);
+
+      const activated = await headlessService.useProfile('personal');
+      assert.equal(activated.alias, 'personal');
+      assert.equal(activated.email, 'personal@gmail.com');
+
+      const active = await headlessService.getActiveProfile();
+      assert.ok(active);
+      assert.equal(active.email, 'personal@gmail.com');
+
+      const list = await headlessService.listProfiles();
+      assert.equal(list.find((p) => p.alias === 'personal')?.isActive, true);
+      assert.equal(list.find((p) => p.alias === 'work')?.isActive, false);
+      assert.equal((await fs.stat(cliTokenPath)).mode & 0o777, 0o600);
+      assert.equal((await fs.stat(testFallbackPath)).mode & 0o777, 0o600);
     });
   });
 
@@ -408,11 +460,10 @@ describe('Profile Service', () => {
       const deleted = await profileService.deleteProfile('temp');
       assert.equal(deleted, true);
 
-      const exists = await mockKeychain.findGenericPassword(
-        KEYCHAIN_SERVICE,
-        `${PROFILE_ACCOUNT_PREFIX}temp`
+      await assert.rejects(
+        () => fs.stat(path.join(profilesDir, 'antigravity', 'temp.json')),
+        { code: 'ENOENT' }
       );
-      assert.equal(exists, null);
     });
 
     it('returns false when deleting nonexistent profile', async () => {

@@ -16,10 +16,9 @@ describe('Tier 1: Paseo Plugin RPC Contracts', () => {
   beforeEach(async () => {
     ctx = await createTestContext();
     const rawWork = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadWork)).toString('base64')}`;
-    const rawPersonal = `go-keyring-base64:${Buffer.from(JSON.stringify(payloadPersonal)).toString('base64')}`;
 
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawWork);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawPersonal);
+    ctx.fs.setProfile('antigravity', 'work', payloadWork);
+    ctx.fs.setProfile('antigravity', 'personal', payloadPersonal);
     ctx.keychain.setItem('gemini', 'antigravity', rawWork);
   });
 

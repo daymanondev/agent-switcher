@@ -36,21 +36,20 @@ describe('Tier 1: CLI Commands & Terminal Output', () => {
     await ctx.teardown();
   });
 
-  it('1. save <alias> saves active profile into profile slot', async () => {
+  it('1. save <alias> saves active profile into profile folder', async () => {
     const res = await ctx.cli.run(['save', 'work']);
     assert.equal(res.exitCode, 0);
     assert.match(res.stdout, /Saved current profile as 'work'/);
 
-    const stored = ctx.keychain.getItem('gemini', 'antigravity-profile:work');
+    const stored = ctx.fs.getProfile('antigravity', 'work');
     assert.ok(stored);
-    assert.ok(stored.includes('go-keyring-base64:'));
+    assert.equal(stored.id_token_email, 'work@example.com');
   });
 
   it('2. ls lists configured profiles in tabular layout', async () => {
     // Save two profiles
     await ctx.cli.run(['save', 'work']);
-    const rawB = `go-keyring-base64:${Buffer.from(JSON.stringify(samplePayloadB)).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawB);
+    ctx.fs.setProfile('antigravity', 'personal', samplePayloadB);
 
     const res = await ctx.cli.run(['ls']);
     assert.equal(res.exitCode, 0);
@@ -62,7 +61,7 @@ describe('Tier 1: CLI Commands & Terminal Output', () => {
 
   it('3. use <alias> switches active profile and syncs fallback file', async () => {
     const rawB = `go-keyring-base64:${Buffer.from(JSON.stringify(samplePayloadB)).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawB);
+    ctx.fs.setProfile('antigravity', 'personal', samplePayloadB);
 
     const res = await ctx.cli.run(['use', 'personal']);
     assert.equal(res.exitCode, 0);
@@ -79,10 +78,8 @@ describe('Tier 1: CLI Commands & Terminal Output', () => {
   });
 
   it('4. best switches active profile to the one with highest quota score', async () => {
-    const rawA = `go-keyring-base64:${Buffer.from(JSON.stringify(samplePayloadA)).toString('base64')}`;
-    const rawB = `go-keyring-base64:${Buffer.from(JSON.stringify(samplePayloadB)).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:work', rawA);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:personal', rawB);
+    ctx.fs.setProfile('antigravity', 'work', samplePayloadA);
+    ctx.fs.setProfile('antigravity', 'personal', samplePayloadB);
 
     const res = await ctx.cli.run(['best']);
     assert.equal(res.exitCode, 0);
@@ -90,15 +87,14 @@ describe('Tier 1: CLI Commands & Terminal Output', () => {
     assert.match(res.stdout, /Switched active profile to/);
   });
 
-  it('5. rm <alias> removes profile from Keychain', async () => {
-    const rawB = `go-keyring-base64:${Buffer.from(JSON.stringify(samplePayloadB)).toString('base64')}`;
-    ctx.keychain.setItem('gemini', 'antigravity-profile:temp', rawB);
+  it('5. rm <alias> removes profile from folder storage', async () => {
+    ctx.fs.setProfile('antigravity', 'temp', samplePayloadB);
 
     const res = await ctx.cli.run(['rm', 'temp']);
     assert.equal(res.exitCode, 0);
     assert.match(res.stdout, /Removed profile 'temp'/);
 
-    const item = ctx.keychain.getItem('gemini', 'antigravity-profile:temp');
+    const item = ctx.fs.getProfileRaw('antigravity', 'temp');
     assert.equal(item, null);
   });
 });

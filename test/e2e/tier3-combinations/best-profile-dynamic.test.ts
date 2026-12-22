@@ -25,9 +25,9 @@ describe('Tier 3: Cross-Feature: Dynamic Best Profile Selection & Failover', () 
 
   beforeEach(async () => {
     ctx = await createTestContext();
-    ctx.keychain.setItem('gemini', 'antigravity-profile:alpha', rawAlpha);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:beta', rawBeta);
-    ctx.keychain.setItem('gemini', 'antigravity-profile:gamma', rawGamma);
+    ctx.fs.setProfile('antigravity', 'alpha', payloadAlpha);
+    ctx.fs.setProfile('antigravity', 'beta', payloadBeta);
+    ctx.fs.setProfile('antigravity', 'gamma', payloadGamma);
     ctx.keychain.setItem('gemini', 'antigravity', rawAlpha);
   });
 

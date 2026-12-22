@@ -4,40 +4,17 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runCli } from '../../src/cli/commands.ts';
-import { CodexService, type IKeychainService } from '../../src/core/index.ts';
-
-class MemoryKeychain implements IKeychainService {
-  private readonly items = new Map<string, string>();
-  async findGenericPassword(service: string, account: string) {
-    return this.items.get(`${service}:${account}`) ?? null;
-  }
-  async addGenericPassword(service: string, account: string, secret: string) {
-    this.items.set(`${service}:${account}`, secret);
-  }
-  async deleteGenericPassword(service: string, account: string) {
-    return this.items.delete(`${service}:${account}`);
-  }
-  async listAccounts(service: string, prefix = '') {
-    const out: string[] = [];
-    for (const k of this.items.keys()) {
-      const idx = k.indexOf(':');
-      if (k.slice(0, idx) === service && k.slice(idx + 1).startsWith(prefix)) {
-        out.push(k.slice(idx + 1));
-      }
-    }
-    return out;
-  }
-}
+import { CodexService } from '../../src/core/index.ts';
 
 describe('CLI `codex` subcommands', () => {
-  let keychain: MemoryKeychain;
   let tmpDir: string;
+  let profilesDir: string;
   let authFilePath: string;
   let codexService: CodexService;
 
   beforeEach(async () => {
-    keychain = new MemoryKeychain();
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agy-codex-cli-'));
+    profilesDir = path.join(tmpDir, 'profiles');
     authFilePath = path.join(tmpDir, 'auth.json');
     const idToken = `e30.${Buffer.from(
       JSON.stringify({
@@ -59,7 +36,7 @@ describe('CLI `codex` subcommands', () => {
     );
 
     codexService = new CodexService({
-      keychain,
+      profilesDir,
       authFilePath,
       fetchFn: async () =>
         new Response(

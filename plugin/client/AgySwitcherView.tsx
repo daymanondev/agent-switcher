@@ -384,7 +384,7 @@ export function AgySwitcherView({ theme }: { theme: PluginTheme }) {
               {provider === 'codex' ? 'Codex Accounts' : 'Antigravity Accounts'}
             </Text>
             <Text style={labelStyle(theme)}>
-              Active {provider === 'codex' ? 'Codex' : 'Keychain'}: {activeEmail ?? 'not logged in'}
+              Active {provider === 'codex' ? 'Codex' : 'Antigravity'}: {activeEmail ?? 'not logged in'}
             </Text>
           </View>
 

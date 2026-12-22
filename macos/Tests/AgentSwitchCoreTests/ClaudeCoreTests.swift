@@ -42,6 +42,8 @@ final class ClaudeCoreTests: XCTestCase {
             .appendingPathComponent("claude-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
+        let profilesDir = tempDir.appendingPathComponent("profiles")
+        let profileStore = FileProfileStore(baseDirectoryURL: profilesDir)
 
         let claudeJSON = tempDir.appendingPathComponent(".claude.json")
         try """
@@ -87,12 +89,7 @@ final class ClaudeCoreTests: XCTestCase {
             email: "bob@example.com",
             accountUuid: "acct-bob"
         )
-        try await keychain.addGenericPassword(
-            service: ClaudeProvider.keychainService,
-            account: "\(ClaudeProvider.profilePrefix)bob",
-            secret: try KeyringCodec.encode(bobPayload),
-            updateExisting: true
-        )
+        try profileStore.save(bobPayload, provider: .claude, alias: "bob")
 
         let transport = MockHTTPTransport { request in
             let url = request.url?.absoluteString ?? ""
@@ -134,6 +131,7 @@ final class ClaudeCoreTests: XCTestCase {
 
         let provider = ClaudeProvider(
             keychain: keychain,
+            profileStore: profileStore,
             activeAccountName: "tester",
             claudeJSONURL: claudeJSON,
             transport: transport
@@ -159,12 +157,11 @@ final class ClaudeCoreTests: XCTestCase {
         let mcpOAuth = rootObj["mcpOAuth"] as? [String: Any]
         XCTAssertNotNil(mcpOAuth?["linear"])
 
-        // Verify rotated refresh token was persisted on bob's stored profile
-        let storedBobRaw = try await keychain.findGenericPassword(
-            service: ClaudeProvider.keychainService,
-            account: "\(ClaudeProvider.profilePrefix)bob"
-        )
-        let storedBob = try KeyringCodec.decode(try XCTUnwrap(storedBobRaw), as: ClaudeProfilePayload.self)
+        // Verify rotated refresh token was persisted on bob's stored profile file
+        let bobURL = profilesDir.appendingPathComponent("claude").appendingPathComponent("bob.json")
+        let bobAttrs = try FileManager.default.attributesOfItem(atPath: bobURL.path)
+        XCTAssertEqual((bobAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let storedBob = try XCTUnwrap(try profileStore.load(ClaudeProfilePayload.self, provider: .claude, alias: "bob"))
         XCTAssertEqual(storedBob.claudeAiOauth.refreshToken, "rt-bob-rotated")
     }
 
