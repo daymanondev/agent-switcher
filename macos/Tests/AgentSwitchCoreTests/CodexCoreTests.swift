@@ -223,4 +223,47 @@ final class CodexCoreTests: XCTestCase {
         let attrs = try FileManager.default.attributesOfItem(atPath: authFileURL.path)
         XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
     }
+
+    func testCodexRemoteSignInRelaysLoginLinkAndCallback() async throws {
+        let idToken = TestFixtures.makeJWT(claims: [
+            "email": "relay@openai.com",
+            "https://api.openai.com/auth": [
+                "chatgpt_plan_type": "pro",
+                "chatgpt_account_id": "acct_relay"
+            ]
+        ])
+        let transport = MockHTTPTransport { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://auth.openai.com/oauth/token")
+            return HTTPResponse(statusCode: 200, body: TestRequestHelpers.jsonBody([
+                "access_token": "relay-access",
+                "refresh_token": "relay-refresh",
+                "id_token": idToken,
+                "expires_in": 3600,
+            ]))
+        }
+        let browser = MockBrowserOpener()
+        // Port 0 keeps the test off the real codex login port 1455.
+        let service = CodexOAuthService(transport: transport, browserOpener: browser, config: CodexOAuthConfig(callbackPort: 0))
+
+        let (pending, state, authTask) = try await startRemoteSignIn(browser: browser) { report in
+            try await service.authenticateViaBrowser(options: .remote, onPendingSignIn: report)
+        }
+        XCTAssertTrue(pending.redirectURI.hasSuffix("/auth/callback"))
+
+        XCTAssertThrowsError(try pending.submit(callbackURL: "\(pending.redirectURI)?code=x&state=wrong"))
+        try pending.submit(callbackURL: "\(pending.redirectURI)?code=relayed-code&state=\(state)")
+
+        let payload = try await authTask.value
+        XCTAssertEqual(payload.tokens?.refresh_token, "relay-refresh")
+        XCTAssertEqual(payload.tokens?.account_id, "acct_relay")
+        XCTAssertEqual(payload.decodedIdentity.email, "relay@openai.com")
+
+        let form = TestRequestHelpers.formFields(ofBody: transport.recordedRequests[0].httpBody)
+        XCTAssertEqual(form["code"], "relayed-code")
+        XCTAssertEqual(form["redirect_uri"], pending.redirectURI)
+        XCTAssertEqual(
+            TestRequestHelpers.codeChallenge(forVerifier: form["code_verifier"] ?? ""),
+            TestRequestHelpers.query(of: pending.authorizationURL)["code_challenge"]
+        )
+    }
 }

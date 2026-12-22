@@ -158,7 +158,12 @@ public final class GeminiCLIOAuthService: @unchecked Sendable {
         throw lastError ?? AgentSwitchError.tokenRefreshError("Failed to refresh Gemini CLI OAuth token.")
     }
 
-    public func authenticateViaBrowser() async throws -> GeminiCLIProfilePayload {
+    /// Runs Google PKCE OAuth flow for Gemini CLI. The authorization URL opens in this Mac's
+    /// browser, or is handed to `onPendingSignIn` so it can be sent to another device.
+    public func authenticateViaBrowser(
+        options: BrowserSignInOptions = .local,
+        onPendingSignIn: PendingSignInReporter? = nil
+    ) async throws -> GeminiCLIProfilePayload {
         let (candidates, fromAutoDiscovery) = resolveOAuthClientCandidates()
         guard let creds = candidates.first else {
             throw AgentSwitchError.oauthCredentialsMissing(
@@ -186,11 +191,12 @@ public final class GeminiCLIOAuthService: @unchecked Sendable {
         guard let launchURL = authComponents.url else {
             throw AgentSwitchError.oauthFailed("Failed to construct Gemini CLI OAuth URL.")
         }
-        if !browserOpener.open(launchURL) {
+        if options.opensLocalBrowser, !browserOpener.open(launchURL) {
             throw AgentSwitchError.oauthFailed("Unable to open default browser for Google sign-in.")
         }
+        server.reportPendingSignIn(authorizationURL: launchURL, options: options, to: onPendingSignIn)
 
-        let callback = try await server.waitForCallback(expectedState: pkce.state)
+        let callback = try await server.waitForCallback(expectedState: pkce.state, timeoutSeconds: options.timeoutSeconds)
 
         var tokenRequest = URLRequest(url: config.tokenURL)
         tokenRequest.httpMethod = "POST"

@@ -101,8 +101,12 @@ public final class ClaudeOAuthService: @unchecked Sendable {
         )
     }
 
-    /// Launches Anthropic PKCE browser OAuth flow with a loopback callback.
-    public func authenticateViaBrowser() async throws -> ClaudeProfilePayload {
+    /// Runs Anthropic PKCE browser OAuth flow with a loopback callback. The authorization URL opens
+    /// in this Mac's browser, or is handed to `onPendingSignIn` so it can be sent to another device.
+    public func authenticateViaBrowser(
+        options: BrowserSignInOptions = .local,
+        onPendingSignIn: PendingSignInReporter? = nil
+    ) async throws -> ClaudeProfilePayload {
         let pkce = PKCEPair.generate()
         let server = try LoopbackOAuthServer(
             port: config.callbackPort,
@@ -125,11 +129,12 @@ public final class ClaudeOAuthService: @unchecked Sendable {
         guard let launchURL = authComponents.url else {
             throw AgentSwitchError.oauthFailed("Failed to construct Claude OAuth URL.")
         }
-        if !browserOpener.open(launchURL) {
+        if options.opensLocalBrowser, !browserOpener.open(launchURL) {
             throw AgentSwitchError.oauthFailed("Unable to open default browser for Claude sign-in.")
         }
+        server.reportPendingSignIn(authorizationURL: launchURL, options: options, to: onPendingSignIn)
 
-        let callback = try await server.waitForCallback(expectedState: pkce.state)
+        let callback = try await server.waitForCallback(expectedState: pkce.state, timeoutSeconds: options.timeoutSeconds)
 
         let tokenBody: [String: String] = [
             "grant_type": "authorization_code",

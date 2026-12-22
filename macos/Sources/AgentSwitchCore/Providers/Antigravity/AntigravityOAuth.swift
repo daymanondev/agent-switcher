@@ -267,8 +267,12 @@ public final class AntigravityOAuthService: @unchecked Sendable {
         )
     }
 
-    /// Launches a local PKCE OAuth flow in the user's default browser to add a new Google/Antigravity account.
-    public func authenticateViaBrowser() async throws -> AntigravityPayload {
+    /// Runs a PKCE OAuth flow to add a new Google/Antigravity account. The authorization URL opens
+    /// in this Mac's browser, or is handed to `onPendingSignIn` so it can be sent to another device.
+    public func authenticateViaBrowser(
+        options: BrowserSignInOptions = .local,
+        onPendingSignIn: PendingSignInReporter? = nil
+    ) async throws -> AntigravityPayload {
         let (candidates, fromAutoDiscovery) = resolveOAuthClientCandidates()
         guard let primaryCreds = candidates.first else {
             throw AgentSwitchError.oauthCredentialsMissing(
@@ -297,11 +301,12 @@ public final class AntigravityOAuthService: @unchecked Sendable {
             throw AgentSwitchError.oauthFailed("Failed to construct Google OAuth URL.")
         }
 
-        if !browserOpener.open(launchURL) {
+        if options.opensLocalBrowser, !browserOpener.open(launchURL) {
             throw AgentSwitchError.oauthFailed("Unable to open default browser for Google sign-in.")
         }
+        server.reportPendingSignIn(authorizationURL: launchURL, options: options, to: onPendingSignIn)
 
-        let callback = try await server.waitForCallback(expectedState: pkce.state)
+        let callback = try await server.waitForCallback(expectedState: pkce.state, timeoutSeconds: options.timeoutSeconds)
 
         var lastError: AgentSwitchError?
         for creds in candidates {

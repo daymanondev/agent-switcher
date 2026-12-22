@@ -167,4 +167,42 @@ final class ClaudeCoreTests: XCTestCase {
         let storedBob = try KeyringCodec.decode(try XCTUnwrap(storedBobRaw), as: ClaudeProfilePayload.self)
         XCTAssertEqual(storedBob.claudeAiOauth.refreshToken, "rt-bob-rotated")
     }
+
+    func testClaudeRemoteSignInRelaysLoginLinkAndCallback() async throws {
+        let transport = MockHTTPTransport { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://console.anthropic.com/v1/oauth/token")
+            return HTTPResponse(statusCode: 200, body: TestRequestHelpers.jsonBody([
+                "access_token": "relay-access",
+                "refresh_token": "relay-refresh",
+                "expires_in": 3600,
+                "scope": "user:profile user:inference user:sessions:claude_code",
+                "account": ["uuid": "acc_relay", "email_address": "relay@anthropic.com"],
+                "organization": ["uuid": "org_relay"],
+            ]))
+        }
+        let browser = MockBrowserOpener()
+        let service = ClaudeOAuthService(transport: transport, browserOpener: browser, config: ClaudeOAuthConfig(callbackPort: 0))
+
+        let (pending, state, authTask) = try await startRemoteSignIn(browser: browser) { report in
+            try await service.authenticateViaBrowser(options: .remote, onPendingSignIn: report)
+        }
+        XCTAssertTrue(pending.redirectURI.hasSuffix("/callback"))
+
+        XCTAssertThrowsError(try pending.submit(callbackURL: "\(pending.redirectURI)?code=x&state=wrong"))
+        try pending.submit(callbackURL: "\(pending.redirectURI)?code=relayed-code&state=\(state)")
+
+        let payload = try await authTask.value
+        XCTAssertEqual(payload.claudeAiOauth.refreshToken, "relay-refresh")
+        XCTAssertEqual(payload.email, "relay@anthropic.com")
+        XCTAssertEqual(payload.accountUuid, "acc_relay")
+        XCTAssertEqual(payload.organizationUuid, "org_relay")
+
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: transport.recordedRequests[0].httpBody ?? Data()) as? [String: String])
+        XCTAssertEqual(body["code"], "relayed-code")
+        XCTAssertEqual(body["redirect_uri"], pending.redirectURI)
+        XCTAssertEqual(
+            TestRequestHelpers.codeChallenge(forVerifier: body["code_verifier"] ?? ""),
+            TestRequestHelpers.query(of: pending.authorizationURL)["code_challenge"]
+        )
+    }
 }

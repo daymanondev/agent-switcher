@@ -29,6 +29,83 @@ public struct OAuthCallbackResult: Sendable, Equatable {
     public let state: String?
 }
 
+/// How a PKCE browser sign-in is started.
+public struct BrowserSignInOptions: Sendable, Equatable {
+    /// Shared by both sign-in targets: long enough to relay a link through chat and get the
+    /// callback URL back. The user can cancel at any time.
+    public static let defaultTimeoutSeconds: TimeInterval = 600
+
+    /// Seconds the loopback server keeps listening for the callback.
+    public let timeoutSeconds: TimeInterval
+    /// `false` for a remote sign-in: the link goes to someone else and no browser opens here.
+    public let opensLocalBrowser: Bool
+
+    public init(
+        timeoutSeconds: TimeInterval = BrowserSignInOptions.defaultTimeoutSeconds,
+        opensLocalBrowser: Bool = true
+    ) {
+        self.timeoutSeconds = timeoutSeconds
+        self.opensLocalBrowser = opensLocalBrowser
+    }
+
+    /// Sign in with the default browser on this Mac.
+    public static let local = BrowserSignInOptions()
+    /// Send the login link to another device and paste the callback URL back.
+    public static let remote = BrowserSignInOptions(opensLocalBrowser: false)
+}
+
+/// Receives the pending sign-in as soon as the loopback server is listening.
+public typealias PendingSignInReporter = @Sendable (PendingBrowserSignIn) -> Void
+
+/// An in-progress browser sign-in, published while the loopback server waits so the UI can relay
+/// the login link to another device and feed the resulting callback URL back.
+public struct PendingBrowserSignIn: Sendable {
+    public let authorizationURL: URL
+    /// Loopback URL the provider redirects to after sign-in; the remote side sends this back.
+    public let redirectURI: String
+    public let expiresAt: Date
+    public let opensLocalBrowser: Bool
+
+    private let server: LoopbackOAuthServer
+
+    init(
+        authorizationURL: URL,
+        redirectURI: String,
+        expiresAt: Date,
+        opensLocalBrowser: Bool,
+        server: LoopbackOAuthServer
+    ) {
+        self.authorizationURL = authorizationURL
+        self.redirectURI = redirectURI
+        self.expiresAt = expiresAt
+        self.opensLocalBrowser = opensLocalBrowser
+        self.server = server
+    }
+
+    public var timeRemaining: TimeInterval {
+        max(0, expiresAt.timeIntervalSinceNow)
+    }
+
+    /// True once the callback has arrived (from a browser or a pasted URL) and the provider is
+    /// exchanging the code.
+    public var isAnswered: Bool {
+        server.isAnswered
+    }
+
+    /// True while the loopback server is still listening for this sign-in's callback.
+    var isWaitingForCallback: Bool {
+        server.isWaitingForCallback
+    }
+
+    /// Completes the sign-in from a callback URL pasted by the user (e.g. relayed from another
+    /// device). Throws when the URL is not a matching callback; the sign-in keeps waiting so the
+    /// user can paste again.
+    @discardableResult
+    public func submit(callbackURL: String) throws -> OAuthCallbackResult {
+        try server.submitCallback(callbackURL)
+    }
+}
+
 /// Lightweight local HTTP callback server bound to 127.0.0.1 for PKCE OAuth flows.
 public final class LoopbackOAuthServer: @unchecked Sendable {
     public let port: UInt16
@@ -37,6 +114,10 @@ public final class LoopbackOAuthServer: @unchecked Sendable {
     private let listenFD: Int32
     private let lock = NSLock()
     private var isClosed = false
+    /// Registered for the lifetime of `waitForCallback` so `submitCallback` can finish that wait.
+    private var pendingWait: (expectedState: String, finish: (Result<OAuthCallbackResult, Error>) -> Void)?
+    /// Flips once the pending wait has been resolved by a callback, timeout, or cancellation.
+    private var answered = false
 
     public init(port: UInt16 = 0, callbackPath: String = "/oauth2callback") throws {
         self.callbackPath = callbackPath.hasPrefix("/") ? callbackPath : "/\(callbackPath)"
@@ -100,7 +181,7 @@ public final class LoopbackOAuthServer: @unchecked Sendable {
 
     public func waitForCallback(
         expectedState: String,
-        timeoutSeconds: TimeInterval = 180
+        timeoutSeconds: TimeInterval = BrowserSignInOptions.defaultTimeoutSeconds
     ) async throws -> OAuthCallbackResult {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
@@ -111,12 +192,20 @@ public final class LoopbackOAuthServer: @unchecked Sendable {
                     defer { onceLock.unlock() }
                     guard !resumed else { return }
                     resumed = true
+                    self.lock.lock()
+                    self.pendingWait = nil
+                    self.answered = true
+                    self.lock.unlock()
                     self.close()
                     continuation.resume(with: result)
                 }
 
+                self.lock.lock()
+                self.pendingWait = (expectedState: expectedState, finish: finish)
+                self.lock.unlock()
+
                 let timeoutWork = DispatchWorkItem {
-                    finish(.failure(AgentSwitchError.oauthFailed("Sign-in timed out waiting for browser callback.")))
+                    finish(.failure(AgentSwitchError.oauthFailed("Sign-in timed out waiting for the callback. Start again to get a new login link.")))
                 }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds, execute: timeoutWork)
 
@@ -170,15 +259,118 @@ public final class LoopbackOAuthServer: @unchecked Sendable {
         Darwin.close(listenFD)
     }
 
+    /// Finishes the pending wait from a callback URL relayed by hand (remote sign-in). Throws
+    /// when the URL is not a valid callback for this sign-in and leaves the wait running.
+    @discardableResult
+    public func submitCallback(_ pastedURL: String) throws -> OAuthCallbackResult {
+        let trimmed = pastedURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let components = URLComponents(string: trimmed) else {
+            throw AgentSwitchError.oauthFailed(
+                "That text is not a URL. Paste the full address from the browser after sign-in."
+            )
+        }
+
+        lock.lock()
+        let wait = pendingWait
+        lock.unlock()
+        guard let wait else {
+            throw AgentSwitchError.oauthFailed(
+                "No sign-in is waiting. Start sign-in again before pasting the callback URL."
+            )
+        }
+
+        switch evaluateCallback(path: components.path, queryItems: components.queryItems ?? [], expectedState: wait.expectedState) {
+        case .accepted(let result):
+            wait.finish(.success(result))
+            return result
+        case .rejected(_, _, let error):
+            throw error
+        case .notFound:
+            throw AgentSwitchError.oauthFailed(
+                "That URL is not a sign-in callback. Sign in first, then copy the full URL the browser lands on."
+            )
+        }
+    }
+
     private var closedStatus: Bool {
         lock.lock()
         defer { lock.unlock() }
         return isClosed
     }
 
+    /// True once a callback, timeout, or cancellation has resolved the pending wait.
+    public var isAnswered: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return answered
+    }
+
+    /// True while `waitForCallback` is suspended and can still be resolved.
+    var isWaitingForCallback: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return pendingWait != nil
+    }
+
     private enum ClientOutcome {
         case ignoreRequest
         case completed(Result<OAuthCallbackResult, Error>)
+    }
+
+    private enum CallbackVerdict {
+        /// Not a request for the callback path; keep listening.
+        case notFound
+        case rejected(title: String, message: String, error: AgentSwitchError)
+        case accepted(OAuthCallbackResult)
+    }
+
+    /// Judges a callback request the same way whether it arrives over the loopback socket or is
+    /// pasted by the user.
+    private func evaluateCallback(
+        path: String,
+        queryItems: [URLQueryItem],
+        expectedState: String
+    ) -> CallbackVerdict {
+        guard path == callbackPath else { return .notFound }
+
+        let queryMap = Dictionary(
+            queryItems.compactMap { item -> (String, String)? in
+                guard let val = item.value else { return nil }
+                return (item.name, val)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+
+        if let oauthError = queryMap["error"] {
+            let desc = queryMap["error_description"] ?? oauthError
+            return .rejected(
+                title: "Sign-in Failed",
+                message: "Authentication failed: \(desc). You can close this tab and return to Agent Switch.",
+                error: AgentSwitchError.oauthFailed(desc)
+            )
+        }
+
+        if let returnedState = queryMap["state"], returnedState != expectedState {
+            return .rejected(
+                title: "State Mismatch",
+                message: "Invalid OAuth state parameter. Please try again from Agent Switch.",
+                error: AgentSwitchError.oauthFailed(
+                    "OAuth state mismatch. This callback belongs to a different login link — sign in again from the most recent link."
+                )
+            )
+        }
+
+        guard let code = queryMap["code"], !code.isEmpty else {
+            return .rejected(
+                title: "Missing Authorization Code",
+                message: "No authorization code was returned. Please try again.",
+                error: AgentSwitchError.oauthFailed(
+                    "No authorization code in the pasted URL. Copy the full address after the sign-in finishes."
+                )
+            )
+        }
+
+        return .accepted(OAuthCallbackResult(code: code, state: queryMap["state"]))
     }
 
     private func handleClientSocket(_ clientFD: Int32, expectedState: String) -> ClientOutcome {
@@ -201,70 +393,33 @@ public final class LoopbackOAuthServer: @unchecked Sendable {
             return .ignoreRequest
         }
 
-        if components.path != callbackPath {
+        switch evaluateCallback(
+            path: components.path,
+            queryItems: components.queryItems ?? [],
+            expectedState: expectedState
+        ) {
+        case .notFound:
             sendHTTPResponse(clientFD, status: "404 Not Found", body: "<html><body>Not found</body></html>")
             return .ignoreRequest
-        }
-
-        let queryItems = components.queryItems ?? []
-        let queryMap = Dictionary(
-            queryItems.compactMap { item -> (String, String)? in
-                guard let val = item.value else { return nil }
-                return (item.name, val)
-            },
-            uniquingKeysWith: { first, _ in first }
-        )
-
-        if let oauthError = queryMap["error"] {
-            let desc = queryMap["error_description"] ?? oauthError
+        case .rejected(let title, let message, let error):
             sendHTTPResponse(
                 clientFD,
                 status: "400 Bad Request",
-                body: Self.htmlPage(
-                    title: "Sign-in Failed",
-                    message: "Authentication failed: \(desc). You can close this tab and return to Agent Switch.",
-                    isError: true
-                )
+                body: Self.htmlPage(title: title, message: message, isError: true)
             )
-            return .completed(.failure(AgentSwitchError.oauthFailed(desc)))
-        }
-
-        if let returnedState = queryMap["state"], returnedState != expectedState {
+            return .completed(.failure(error))
+        case .accepted(let result):
             sendHTTPResponse(
                 clientFD,
-                status: "400 Bad Request",
+                status: "200 OK",
                 body: Self.htmlPage(
-                    title: "State Mismatch",
-                    message: "Invalid OAuth state parameter. Please try again from Agent Switch.",
-                    isError: true
+                    title: "Sign-in Complete",
+                    message: "Your account is connected. You can close this tab and return to Agent Switch.",
+                    isError: false
                 )
             )
-            return .completed(.failure(AgentSwitchError.oauthFailed("OAuth state mismatch")))
+            return .completed(.success(result))
         }
-
-        guard let code = queryMap["code"], !code.isEmpty else {
-            sendHTTPResponse(
-                clientFD,
-                status: "400 Bad Request",
-                body: Self.htmlPage(
-                    title: "Missing Authorization Code",
-                    message: "No authorization code was returned. Please try again.",
-                    isError: true
-                )
-            )
-            return .completed(.failure(AgentSwitchError.oauthFailed("Missing authorization code in callback")))
-        }
-
-        sendHTTPResponse(
-            clientFD,
-            status: "200 OK",
-            body: Self.htmlPage(
-                title: "Sign-in Complete",
-                message: "Your account is connected. You can close this tab and return to Agent Switch.",
-                isError: false
-            )
-        )
-        return .completed(.success(OAuthCallbackResult(code: code, state: queryMap["state"])))
     }
 
     private func sendHTTPResponse(_ clientFD: Int32, status: String, body: String) {
@@ -307,5 +462,23 @@ public final class LoopbackOAuthServer: @unchecked Sendable {
         </body>
         </html>
         """
+    }
+}
+
+extension LoopbackOAuthServer {
+    /// Hands an in-progress sign-in (login link + relay handle) to the caller's reporter.
+    func reportPendingSignIn(
+        authorizationURL: URL,
+        options: BrowserSignInOptions,
+        to reporter: PendingSignInReporter?
+    ) {
+        guard let reporter else { return }
+        reporter(PendingBrowserSignIn(
+            authorizationURL: authorizationURL,
+            redirectURI: redirectURI,
+            expiresAt: Date().addingTimeInterval(options.timeoutSeconds),
+            opensLocalBrowser: options.opensLocalBrowser,
+            server: self
+        ))
     }
 }

@@ -197,7 +197,12 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
         )
     }
 
-    public func addAccount(alias: String, method: AddAccountMethod, force: Bool = false) async throws -> AccountProfileSummary {
+    public func addAccount(
+        alias: String,
+        method: AddAccountMethod,
+        force: Bool = false,
+        onPendingSignIn: PendingSignInReporter? = nil
+    ) async throws -> AccountProfileSummary {
         let cleanAlias = try AliasValidator.validate(alias)
         let account = "\(Self.profilePrefix)\(cleanAlias)"
 
@@ -207,8 +212,11 @@ public final class CodexProvider: AccountProvider, @unchecked Sendable {
 
         let payload: CodexAuthPayload
         switch method {
-        case .browserOAuth:
-            payload = try await oauthService.authenticateViaBrowser()
+        case .browserOAuth(let signInOptions):
+            payload = try await oauthService.authenticateViaBrowser(
+                options: signInOptions,
+                onPendingSignIn: onPendingSignIn
+            )
         case .apiKey(let key):
             payload = try CodexOAuthService.buildAPIKeyPayload(key)
         }

@@ -169,4 +169,51 @@ final class GeminiCLICoreTests: XCTestCase {
         // Verify discovered OAuth credentials were cached to gemini-oauth.json
         XCTAssertTrue(FileManager.default.fileExists(atPath: cachedOAuthURL.path))
     }
+
+    func testGeminiCLIRemoteSignInRelaysLoginLinkAndCallback() async throws {
+        let transport = MockHTTPTransport { request in
+            switch request.url?.absoluteString {
+            case "https://oauth2.googleapis.com/token":
+                return HTTPResponse(statusCode: 200, body: TestRequestHelpers.jsonBody([
+                    "access_token": "relay-access",
+                    "refresh_token": "relay-refresh",
+                    "expires_in": 3600,
+                    "scope": GeminiCLIOAuthService.defaultScopes,
+                ]))
+            case "https://www.googleapis.com/oauth2/v2/userinfo":
+                return HTTPResponse(statusCode: 200, body: TestRequestHelpers.jsonBody(["email": "relay@gmail.com"]))
+            default:
+                XCTFail("Unexpected URL: \(request.url?.absoluteString ?? "")")
+                return HTTPResponse(statusCode: 500, body: Data())
+            }
+        }
+        let browser = MockBrowserOpener()
+        let service = GeminiCLIOAuthService(
+            transport: transport,
+            browserOpener: browser,
+            config: GeminiCLIOAuthConfig(
+                clientId: "1071006060591-relaytest.apps.googleusercontent.com",
+                clientSecret: "GOCSPX-relaytestsecret000000000000000"
+            )
+        )
+
+        let (pending, state, authTask) = try await startRemoteSignIn(browser: browser) { report in
+            try await service.authenticateViaBrowser(options: .remote, onPendingSignIn: report)
+        }
+
+        XCTAssertThrowsError(try pending.submit(callbackURL: "\(pending.redirectURI)?code=x&state=wrong"))
+        try pending.submit(callbackURL: "\(pending.redirectURI)?code=relayed-code&state=\(state)")
+
+        let payload = try await authTask.value
+        XCTAssertEqual(payload.refresh_token, "relay-refresh")
+        XCTAssertEqual(payload.email, "relay@gmail.com")
+
+        let form = TestRequestHelpers.formFields(ofBody: transport.recordedRequests[0].httpBody)
+        XCTAssertEqual(form["code"], "relayed-code")
+        XCTAssertEqual(form["redirect_uri"], pending.redirectURI)
+        XCTAssertEqual(
+            TestRequestHelpers.codeChallenge(forVerifier: form["code_verifier"] ?? ""),
+            TestRequestHelpers.query(of: pending.authorizationURL)["code_challenge"]
+        )
+    }
 }

@@ -1,5 +1,7 @@
 import Foundation
-import AgentSwitchCore
+import XCTest
+import CryptoKit
+@testable import AgentSwitchCore
 
 final class InMemoryKeychainService: KeychainServicing, @unchecked Sendable {
     private let lock = NSLock()
@@ -115,5 +117,81 @@ enum TestFixtures {
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+}
+
+/// Lock-protected box for handing a value from a `@Sendable` callback back to a test.
+final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func get() -> Value {
+        lock.withLock { value }
+    }
+
+    func set(_ newValue: Value) {
+        lock.withLock { value = newValue }
+    }
+}
+
+enum TestRequestHelpers {
+    static func query(of url: URL) -> [String: String] {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } },
+                          uniquingKeysWith: { first, _ in first })
+    }
+
+    static func formFields(ofBody data: Data?) -> [String: String] {
+        let body = data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let items = URLComponents(string: "https://form.invalid/?\(body)")?.queryItems ?? []
+        return Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } },
+                          uniquingKeysWith: { first, _ in first })
+    }
+
+    static func jsonBody(_ object: [String: Any]) -> Data {
+        try! JSONSerialization.data(withJSONObject: object)
+    }
+
+    /// S256 code challenge a PKCE verifier must produce.
+    static func codeChallenge(forVerifier verifier: String) -> String {
+        Data(SHA256.hash(data: Data(verifier.utf8))).base64URLEncodedString()
+    }
+}
+
+extension XCTestCase {
+    /// Starts a remote (login-link) sign-in and waits until its loopback server is listening.
+    /// Returns the pending link's handle, the `state` embedded in it, and the running flow.
+    func startRemoteSignIn<Output>(
+        browser: MockBrowserOpener,
+        _ start: @escaping @Sendable (@escaping PendingSignInReporter) async throws -> Output
+    ) async throws -> (pending: PendingBrowserSignIn, state: String, task: Task<Output, Error>) {
+        let reported = expectation(description: "pending sign-in reported")
+        let box = Locked<PendingBrowserSignIn?>(nil)
+        let task = Task {
+            try await start { pending in
+                box.set(pending)
+                reported.fulfill()
+            }
+        }
+        await fulfillment(of: [reported], timeout: 5)
+
+        let pending = try XCTUnwrap(box.get())
+        // The link is published just before the server starts waiting for its callback.
+        for _ in 0..<200 where !pending.isWaitingForCallback {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        XCTAssertTrue(pending.isWaitingForCallback)
+        XCTAssertTrue(browser.openedURLs.isEmpty, "Remote sign-in must not open a browser on this Mac")
+        XCTAssertFalse(pending.opensLocalBrowser)
+        XCTAssertGreaterThan(pending.timeRemaining, 500)
+
+        let query = TestRequestHelpers.query(of: pending.authorizationURL)
+        XCTAssertEqual(query["redirect_uri"], pending.redirectURI)
+        XCTAssertEqual(query["code_challenge_method"], "S256")
+        return (pending, try XCTUnwrap(query["state"]), task)
     }
 }

@@ -327,4 +327,48 @@ final class AntigravityCoreTests: XCTestCase {
         XCTAssertNil(sanitized["JETSKI_APP_DATA_DIR"])
         XCTAssertNil(sanitized["GEMINI_HOME"])
     }
+
+    func testAntigravityRemoteSignInRelaysLoginLinkAndCallback() async throws {
+        let transport = MockHTTPTransport { request in
+            XCTAssertEqual(request.url?.absoluteString, "https://oauth2.googleapis.com/token")
+            return HTTPResponse(statusCode: 200, body: TestRequestHelpers.jsonBody([
+                "access_token": "ya29.relayed",
+                "refresh_token": "1//relay-refresh",
+                "expires_in": 3600,
+                "token_type": "Bearer",
+                "id_token": TestFixtures.makeJWT(claims: ["email": "relay@gmail.com"]),
+            ]))
+        }
+        let browser = MockBrowserOpener()
+        let service = AntigravityOAuthService(
+            transport: transport,
+            browserOpener: browser,
+            config: AntigravityOAuthConfig(
+                clientId: "1071006060591-relaytest.apps.googleusercontent.com",
+                clientSecret: "GOCSPX-relaytestsecret000000000000000"
+            )
+        )
+
+        let (pending, state, authTask) = try await startRemoteSignIn(browser: browser) { report in
+            try await service.authenticateViaBrowser(options: .remote, onPendingSignIn: report)
+        }
+
+        // A wrong paste keeps the sign-in alive; the relayed callback finishes it.
+        XCTAssertThrowsError(try pending.submit(callbackURL: "\(pending.redirectURI)?code=x&state=wrong"))
+        try pending.submit(callbackURL: "\(pending.redirectURI)?code=relayed-code&state=\(state)")
+        XCTAssertTrue(pending.isAnswered)
+
+        let payload = try await authTask.value
+        XCTAssertEqual(payload.token.refresh_token, "1//relay-refresh")
+        XCTAssertEqual(payload.id_token_email, "relay@gmail.com")
+
+        // The exchanged code is bound to the PKCE verifier behind the link's challenge.
+        let form = TestRequestHelpers.formFields(ofBody: transport.recordedRequests[0].httpBody)
+        XCTAssertEqual(form["code"], "relayed-code")
+        XCTAssertEqual(form["redirect_uri"], pending.redirectURI)
+        XCTAssertEqual(
+            TestRequestHelpers.codeChallenge(forVerifier: form["code_verifier"] ?? ""),
+            TestRequestHelpers.query(of: pending.authorizationURL)["code_challenge"]
+        )
+    }
 }

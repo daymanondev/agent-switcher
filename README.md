@@ -32,6 +32,7 @@ AI coding CLIs each store only one active session on macOS (`gemini:antigravity`
 | **Gemini CLI** (`gemini`) | `~/.gemini/oauth_creds.json` + `~/.gemini/google_accounts.json` (`0600`) | **Gemini Pro** & **Gemini Flash** via `cloudcode-pa.googleapis.com` | `Save Active`, Browser PKCE OAuth |
 
 - **Non-destructive:** Switching never kills running CLI or Desktop IDE processes; newly started CLI sessions pick up the switched account immediately.
+- **Remote sign-in (login link):** In **Add Account**, switch **Sign in on** to **Remote Link** to create a one-time login link without opening a browser on this Mac. Send it to whoever owns the account; once they sign in, their browser lands on an unreachable `127.0.0.1` / `localhost` page — ask them to copy the full URL from the address bar and paste it into **Paste that URL here**. The same link and paste field are available while a **This Mac** sign-in is waiting. A pending link lasts 10 minutes and survives closing the Menu Bar popover (the sheet reopens with it).
 - **On-demand refresh:** Refreshes quotas only when opening the Menu Bar popover or clicking **Refresh** (no background polling or automatic switching).
 - **Utilities:** **Launch at Login**, customizable **Global Hotkey** (`⌘⇧A` default), and **Diagnostics**.
 
@@ -46,7 +47,7 @@ brew install --cask ./Casks/agent-switch.rb
 #### Option B: Build `.app` & `.dmg` from Source
 
 ```bash
-# Run Swift unit tests (23 hermetic tests across all 4 providers)
+# Run Swift unit tests (30 hermetic tests across all 4 providers & OAuth loopback)
 swift test --package-path macos
 
 # Build Agent Switch.app and Agent-Switch.dmg

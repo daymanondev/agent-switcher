@@ -167,7 +167,8 @@ public final class GeminiCLIProvider: AccountProvider, @unchecked Sendable {
     public func addAccount(
         alias rawAlias: String,
         method: AddAccountMethod,
-        force: Bool
+        force: Bool,
+        onPendingSignIn: PendingSignInReporter? = nil
     ) async throws -> AccountProfileSummary {
         let alias = try AliasValidator.validate(rawAlias)
         let keyAccount = "\(Self.profilePrefix)\(alias)"
@@ -183,8 +184,11 @@ public final class GeminiCLIProvider: AccountProvider, @unchecked Sendable {
 
         let payload: GeminiCLIProfilePayload
         switch method {
-        case .browserOAuth:
-            payload = try await oauthService.authenticateViaBrowser()
+        case .browserOAuth(let signInOptions):
+            payload = try await oauthService.authenticateViaBrowser(
+                options: signInOptions,
+                onPendingSignIn: onPendingSignIn
+            )
         case .apiKey:
             throw AgentSwitchError.invalidAPIKey
         }

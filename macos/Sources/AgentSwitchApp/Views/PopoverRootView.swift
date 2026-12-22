@@ -54,6 +54,12 @@ public struct PopoverRootView: View {
                     .padding(.bottom, 8)
             }
 
+            if let request = viewModel.pendingAddAccount {
+                pendingSignInNotice(request)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
+
             accountListSection
                 .frame(minHeight: 160, maxHeight: 440)
 
@@ -62,6 +68,13 @@ public struct PopoverRootView: View {
         }
         .frame(width: 440)
         .background(.regularMaterial)
+        .onAppear {
+            // A pending sign-in outlives the popover (the browser or chat app took focus); bring
+            // its sheet back with the login link and the callback field.
+            if activeSheet == nil, viewModel.pendingAddAccount != nil {
+                activeSheet = .addAccount
+            }
+        }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .saveActive:
@@ -318,6 +331,31 @@ public struct PopoverRootView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Shown while an add-account sign-in is pending and its sheet isn't on screen, so the flow
+    /// can still be reopened or cancelled.
+    private func pendingSignInNotice(_ request: AddAccountRequest) -> some View {
+        HStack(spacing: 8) {
+            ProgressView()
+                .controlSize(.small)
+            Text("Signing in to \(request.provider.displayName) as \"\(request.alias)\"…")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer()
+            Button("Open") {
+                // Clear first so a stale sheet value still triggers a fresh presentation.
+                activeSheet = nil
+                Task { @MainActor in activeSheet = .addAccount }
+            }
+            Button("Cancel") { viewModel.cancelPendingAddAccount() }
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

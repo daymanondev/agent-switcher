@@ -194,7 +194,7 @@ public struct SwitchResult: Sendable, Equatable {
 
 /// Supported methods for adding a new account profile directly in the app.
 public enum AddAccountMethod: Sendable, Equatable {
-    case browserOAuth
+    case browserOAuth(BrowserSignInOptions)
     case apiKey(String)
 }
 
@@ -209,7 +209,14 @@ public protocol AccountProvider: Sendable {
     func listProfiles() async throws -> [AccountProfileSummary]
     func listProfilesWithQuota() async throws -> [AccountProfileSummary]
     func saveActiveProfile(alias: String, force: Bool) async throws -> AccountProfileSummary
-    func addAccount(alias: String, method: AddAccountMethod, force: Bool) async throws -> AccountProfileSummary
+    /// `onPendingSignIn` receives the in-progress browser sign-in, so the UI can relay the login
+    /// link to another device and paste the callback URL back.
+    func addAccount(
+        alias: String,
+        method: AddAccountMethod,
+        force: Bool,
+        onPendingSignIn: PendingSignInReporter?
+    ) async throws -> AccountProfileSummary
     func switchProfile(alias: String) async throws -> SwitchResult
     func switchToBest() async throws -> SwitchResult
     func deleteProfile(alias: String) async throws -> Bool

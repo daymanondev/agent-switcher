@@ -212,8 +212,13 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
         )
     }
 
-    public func addAccount(alias: String, method: AddAccountMethod, force: Bool = false) async throws -> AccountProfileSummary {
-        guard case .browserOAuth = method else {
+    public func addAccount(
+        alias: String,
+        method: AddAccountMethod,
+        force: Bool = false,
+        onPendingSignIn: PendingSignInReporter? = nil
+    ) async throws -> AccountProfileSummary {
+        guard case .browserOAuth(let signInOptions) = method else {
             throw AgentSwitchError.unsupportedMethod("Antigravity only supports Google Browser Sign-In.")
         }
 
@@ -223,7 +228,10 @@ public final class AntigravityProvider: AccountProvider, @unchecked Sendable {
             throw AgentSwitchError.profileAlreadyExists(cleanAlias)
         }
 
-        let payload = try await oauthService.authenticateViaBrowser()
+        let payload = try await oauthService.authenticateViaBrowser(
+            options: signInOptions,
+            onPendingSignIn: onPendingSignIn
+        )
         let encoded = try KeyringCodec.encode(payload)
         try await keychain.addGenericPassword(
             service: Self.keychainService,

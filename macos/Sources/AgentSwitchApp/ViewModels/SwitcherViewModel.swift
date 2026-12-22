@@ -12,6 +12,16 @@ public struct BannerNotification: Equatable {
     public let message: String
 }
 
+/// An add-account flow in progress. Kept in the view model so the Add Account sheet can be
+/// restored when the popover closes while a sign-in is still pending (e.g. while a login link is
+/// being relayed through chat, or while the browser is in front).
+public struct AddAccountRequest: Equatable, Sendable {
+    public let provider: ProviderID
+    public let alias: String
+    public let method: AddAccountMethod
+    public let force: Bool
+}
+
 @MainActor
 public final class SwitcherViewModel: ObservableObject {
     private static let defaultProviderKey = "AgentSwitch.DefaultProvider"
@@ -40,6 +50,11 @@ public final class SwitcherViewModel: ObservableObject {
     @Published public private(set) var isPerformingAction: Bool = false
     @Published public var banner: BannerNotification?
     @Published public var errorMessage: String?
+    @Published public private(set) var pendingAddAccount: AddAccountRequest?
+    /// In-progress browser sign-in (login link + relay handle); nil once it is answered or ends.
+    @Published public private(set) var pendingSignIn: PendingBrowserSignIn?
+    /// Last failure of an add-account flow, shown in the Add Account sheet.
+    @Published public var addAccountError: String?
 
     private let registry: ProviderRegistry
     private var activeOAuthTask: Task<AccountProfileSummary, Error>?
@@ -167,24 +182,50 @@ public final class SwitcherViewModel: ObservableObject {
         showBanner(kind: .success, message: "Saved active \(targetID.displayName) session as \"\(saved.alias)\".")
     }
 
-    public func addAccount(alias: String, method: AddAccountMethod, force: Bool) async throws {
+    /// Runs an add-account flow to completion. Failures land in `addAccountError` instead of
+    /// throwing, so they still show if the sheet was closed and reopened while the flow ran.
+    public func addAccount(alias: String, method: AddAccountMethod, force: Bool) async {
+        guard pendingAddAccount == nil else { return }
         let targetID = selectedProvider
         let provider = registry.provider(for: targetID)
         isPerformingAction = true
         errorMessage = nil
-        defer {
-            activeOAuthTask = nil
-            isPerformingAction = false
-        }
+        addAccountError = nil
+        let request = AddAccountRequest(provider: targetID, alias: alias, method: method, force: force)
+        pendingAddAccount = request
 
         let task = Task {
-            try await provider.addAccount(alias: alias, method: method, force: force)
+            try await provider.addAccount(
+                alias: alias,
+                method: method,
+                force: force,
+                onPendingSignIn: { pending in
+                    Task { @MainActor in
+                        // The flow may already be over by the time this hop runs; don't leave a stale link.
+                        guard self.pendingAddAccount == request else { return }
+                        self.pendingSignIn = pending
+                    }
+                }
+            )
         }
         activeOAuthTask = task
 
-        let added = try await task.value
-        await loadProvider(targetID, fetchQuota: true)
-        showBanner(kind: .success, message: "Added \(targetID.displayName) account \"\(added.alias)\".")
+        do {
+            let added = try await task.value
+            pendingAddAccount = nil
+            pendingSignIn = nil
+            await loadProvider(targetID, fetchQuota: true)
+            showBanner(kind: .success, message: "Added \(targetID.displayName) account \"\(added.alias)\".")
+        } catch AgentSwitchError.oauthCancelled {
+            // Cancelled by the user; nothing to report.
+        } catch {
+            addAccountError = error.localizedDescription
+        }
+
+        activeOAuthTask = nil
+        pendingAddAccount = nil
+        pendingSignIn = nil
+        isPerformingAction = false
     }
 
     public func cancelPendingAddAccount() {
