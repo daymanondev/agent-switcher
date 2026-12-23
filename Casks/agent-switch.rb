@@ -1,6 +1,6 @@
 cask "agent-switch" do
-  version "0.1.0"
-  sha256 "aa3da7973f1665a6fa8db12df26152cecd3d02852a9728ead5ccc16c49cb6235"
+  version "0.2.0"
+  sha256 "163bdfd0fe147eb47d10b5a29612c73e0bbe3cc00b98b634039e7af2addc3560"
 
   url "https://github.com/daymanondev/agent-switcher/releases/download/v#{version}/Agent-Switch.dmg"
   name "Agent Switch"

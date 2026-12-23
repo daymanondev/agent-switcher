@@ -1,6 +1,6 @@
 {
   "name": "agy-switcher",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "description": "macOS Antigravity profile switcher and Google Cloud Code Assist quota tracker for CLI and Paseo Desktop",
   "type": "module",

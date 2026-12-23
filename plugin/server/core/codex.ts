@@ -546,6 +546,10 @@ export class CodexService {
     };
   }
 
+  getProfileStore(): IProfileStore {
+    return this.profileStore;
+  }
+
   private validateAlias(alias: string): string {
     return validateProfileAlias(alias);
   }

@@ -72,6 +72,10 @@ export class ProfileService {
     this.usageRunner = options?.usageRunner;
   }
 
+  getProfileStore(): IProfileStore {
+    return this.profileStore;
+  }
+
   /**
    * Retrieves currently active profile from on-disk CLI/standalone token files first,
    * falling back to primary slot `gemini:antigravity` when no on-disk file is present.

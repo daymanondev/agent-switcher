@@ -6,7 +6,7 @@ MACOS_DIR="${ROOT_DIR}/macos"
 DIST_DIR="${MACOS_DIR}/dist"
 APP_NAME="Agent Switch"
 BUNDLE_ID="dev.agyswitcher.agentswitch"
-VERSION="${AGENT_SWITCH_VERSION:-0.1.0}"
+VERSION="${AGENT_SWITCH_VERSION:-0.2.0}"
 BUILD_DMG=false
 
 for arg in "$@"; do

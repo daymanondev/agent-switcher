@@ -32,8 +32,8 @@ AI coding CLIs each store only one active login at a time, so juggling personal,
 
 | Interface | Best For | Supported CLIs |
 | --- | --- | --- |
-| **Agent Switch** (`macos/`) | Native macOS Menu Bar app (`⌘⇧A`, live quotas, 1-click & `Switch Best`, browser & remote link sign-in) | **Antigravity, Codex, Claude Code, Gemini CLI** |
-| **CLI** (`agy-switcher` / `agys`) | Interactive terminal picker, scripts, quick quota tables | **Antigravity, Codex** |
+| **Agent Switch** (`macos/`) | Native macOS Menu Bar app (`⌘⇧A`, live quotas, 1-click & `Switch Best`, browser & remote link sign-in, encrypted Export/Import) | **Antigravity, Codex, Claude Code, Gemini CLI** |
+| **CLI** (`agy-switcher` / `agys`) | Interactive terminal picker, scripts, quick quota tables, encrypted Export/Import (`--provider` for all 4 CLIs) | **Antigravity, Codex** *(export/import: all 4)* |
 | **Paseo Plugin** (`plugin/`) | Settings, Global Screen, Workspace Panel & Command Center inside Paseo Desktop (`>= 0.13.0`) | **Antigravity, Codex** |
 
 > [!NOTE]
@@ -47,6 +47,7 @@ AI coding CLIs each store only one active login at a time, so juggling personal,
 - **Live Quota & Reset Countdowns:** Track 5h, Weekly, Spend Limit (Business/Enterprise), Unlimited Credits, Sonnet/Opus Weekly, and Gemini Pro/Flash buckets — refreshed on demand when you open the popover or click **Refresh** (no background polling or automatic switching).
 - **Flexible Account Onboarding:** Snapshot an active CLI session (`Save Active`), sign in via native browser PKCE OAuth, add an `OPENAI_API_KEY` (Codex), or generate a **Remote Login Link** to sign in from another machine.
 - **Non-Destructive:** Never kills running CLI or Desktop IDE processes; newly started CLI sessions pick up the switched account immediately.
+- **Portable Export & Import:** Export or import any individual account as a `0600` JSON file or copy/pasteable `agyswitch1:...` text — optionally encrypted with AES-256-GCM + PBKDF2-SHA256 passphrase — fully interoperable between **Agent Switch** and the CLI.
 - **Native & Lightweight:** Pure SwiftUI + AppKit Menu Bar app (`LSUIElement`, hidden from Dock) with **Launch at Login**, customizable **Global Hotkey** (`⌘⇧A` default), and **Diagnostics**.
 - **Local & Private:** Saved profiles live outside this repository in `~/.config/agy-switcher/profiles/<provider>/<alias>.json` (`0600`) with zero hardcoded OAuth secrets.
 
@@ -147,6 +148,16 @@ The same link and paste field are available while a **This Mac** sign-in is wait
 
 </details>
 
+<details>
+<summary>Export & Import Credentials (Per Account)</summary>
+
+- **Export:** Click `⋯` on any account card and choose **Export Credential…**. Passphrase encryption (**AES-256-GCM + PBKDF2-SHA256**) is enabled by default (you can turn it off for plain JSON/text if needed, with a warning). Choose **Save File…** to write an atomic `0600` `.agyswitch.json` file, or **Copy Text** to copy a compact `agyswitch1:...` string for chat or AirDrop.
+- **Import:** Click **Import** in the bottom bar, choose **From File** or **Paste Text** (accepts encrypted/unencrypted bundles as well as raw saved profile `<alias>.json` files), review the auto-detected provider and email, adjust the alias or enable overwrite if needed, and click **Import Profile**.
+
+> **Note:** OpenAI (**Codex**) and Anthropic (**Claude Code**) rotate refresh tokens. Moving an account to a new Mac works cleanly, but using the same account concurrently on two Macs may sign out the other session.
+
+</details>
+
 ### CLI (`agy-switcher` / `agys`)
 
 `agys` is a drop-in alias for `agy-switcher`.
@@ -176,6 +187,25 @@ agy-switcher codex best                 # Auto-pick highest available Codex acco
 agy-switcher codex rm dev               # Remove a saved Codex profile
 ```
 
+#### Export & Import Credentials
+
+```bash
+# Print encrypted agyswitch1:... text to stdout (warnings go to stderr, safe to pipe to pbcopy)
+agy-switcher export pro1 -p "passphrase"
+
+# Save an atomic 0600 JSON bundle file
+agy-switcher codex export work -o work.agyswitch.json -p "passphrase"
+
+# Export any provider (antigravity | codex | claude | gemini)
+agy-switcher export main --provider claude -o claude-main.agyswitch.json -p "passphrase"
+
+# Import from file with a new alias
+agy-switcher import work.agyswitch.json -p "passphrase" --alias work-mac2
+
+# Import from stdin using AGY_CREDENTIAL_PASSWORD (and overwrite if alias exists)
+pbpaste | AGY_CREDENTIAL_PASSWORD="passphrase" agy-switcher import - --force
+```
+
 ---
 
 ## CLI Reference
@@ -189,7 +219,9 @@ agy-switcher codex rm dev               # Remove a saved Codex profile
 | `agy-switcher best [--dry-run]` | Score all Antigravity profiles and switch to the highest usable account |
 | `agy-switcher status [--json] [--no-quota]` | Show active Antigravity email, matched alias, and quota breakdown |
 | `agy-switcher rm <alias>` | Delete a saved Antigravity profile file |
-| `agy-switcher codex [save\|apikey\|ls\|use\|best\|status\|rm]` | Manage Codex profiles in `~/.config/agy-switcher/profiles/codex/` & `~/.codex/auth.json` |
+| `agy-switcher export <alias> [--provider <p>] [-o <file>] [-p <pass>] [--plain] [--json]` | Export a single account as encrypted/plain `agyswitch1:` text or `0600` JSON file |
+| `agy-switcher import <file\|text\|-> [--alias <name>] [-p <pass>] [--force] [--provider <p>]` | Import an account bundle (or raw profile JSON) into local profile storage (`0600`) |
+| `agy-switcher codex [save\|apikey\|ls\|use\|best\|status\|rm\|export\|import]` | Manage Codex profiles in `~/.config/agy-switcher/profiles/codex/` & `~/.codex/auth.json` |
 | `agy-switcher -h \| --help` | Show CLI help |
 | `agy-switcher -v \| --version` | Show CLI version |
 
@@ -203,6 +235,7 @@ Full specification: [docs/KEYCHAIN_CONTRACT.md](docs/KEYCHAIN_CONTRACT.md).
 2. **Atomic File Sync (`0600`):** Every JSON credential write uses a same-directory temp file + `chmod 0600` + `rename(2)`.
 3. **Token Refresh Safety:** Antigravity refreshes expired tokens in memory only during quota checks; Codex, Claude Code, and Gemini CLI persist rotated refresh tokens back to their saved profile JSON file (and active session targets if active).
 4. **Zero Hardcoded OAuth Secrets:** Installed-app Google OAuth credentials are auto-discovered locally from your `agy` or `gemini` CLI installation and cached outside the repo under `~/.config/agy-switcher/` (`0600`).
+5. **Encrypted Portable Bundles:** Per-account exports use **PBKDF2-HMAC-SHA256** (`210,000` iterations) + **AES-256-GCM** with provider-bound AAD (`agent-switch-credential:v1:<provider>`), written atomically with mode `0600`. Importing writes only to `~/.config/agy-switcher/profiles/<provider>/<alias>.json` (`0600`) without altering active Keychain or CLI sessions.
 
 <details>
 <summary>Local targets updated on switch & quota sources</summary>
@@ -221,6 +254,7 @@ Full specification: [docs/KEYCHAIN_CONTRACT.md](docs/KEYCHAIN_CONTRACT.md).
 
 | Variable | Purpose |
 | --- | --- |
+| `AGY_CREDENTIAL_PASSWORD` | Default passphrase for CLI `export` / `import` commands (avoids passing `-p` on the command line) |
 | `AGY_PROFILES_DIR` | Override saved profiles root directory (default: `~/.config/agy-switcher/profiles`) |
 | `AGY_BIN` / `GEMINI_BIN` | Override path to local `agy` or `gemini` CLI for OAuth discovery |
 | `AGY_OAUTH_CLIENT_ID` / `AGY_OAUTH_CLIENT_SECRET` | Override Antigravity Google OAuth client credentials |

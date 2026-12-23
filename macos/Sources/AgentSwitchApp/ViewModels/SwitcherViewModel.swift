@@ -57,10 +57,15 @@ public final class SwitcherViewModel: ObservableObject {
     @Published public var addAccountError: String?
 
     private let registry: ProviderRegistry
+    private let transferService: CredentialTransferService
     private var activeOAuthTask: Task<AccountProfileSummary, Error>?
 
-    public init(registry: ProviderRegistry = ProviderRegistry()) {
+    public init(
+        registry: ProviderRegistry = ProviderRegistry(),
+        transferService: CredentialTransferService = CredentialTransferService()
+    ) {
         self.registry = registry
+        self.transferService = transferService
         let savedRaw = UserDefaults.standard.string(forKey: Self.defaultProviderKey)
         let startup = savedRaw.flatMap(ProviderID.init(rawValue:)) ?? .antigravity
         self.defaultStartupProvider = startup
@@ -260,6 +265,85 @@ public final class SwitcherViewModel: ObservableObject {
         let renamed = try await provider.renameProfile(from: oldAlias, to: newAlias)
         await loadProvider(providerID, fetchQuota: true)
         showBanner(kind: .success, message: "Renamed \"\(oldAlias)\" → \"\(renamed.alias)\".")
+    }
+
+    public func exportProfile(
+        providerID: ProviderID,
+        alias: String,
+        passphrase: String?
+    ) throws -> ExportedCredentialResult {
+        try transferService.exportProfile(provider: providerID, alias: alias, passphrase: passphrase)
+    }
+
+    public func exportProfileToFile(
+        providerID: ProviderID,
+        alias: String,
+        destinationURL: URL,
+        passphrase: String?
+    ) throws -> ExportedCredentialResult {
+        let result = try transferService.exportProfileToFile(
+            provider: providerID,
+            alias: alias,
+            destinationURL: destinationURL,
+            passphrase: passphrase
+        )
+        let protection = result.isEncrypted ? "encrypted" : "unencrypted"
+        showBanner(
+            kind: .success,
+            message: "Exported \(providerID.displayName) profile \"\(result.alias)\" (\(protection)) to \(destinationURL.lastPathComponent)."
+        )
+        return result
+    }
+
+    public func notifyCopiedExport(providerID: ProviderID, alias: String, encrypted: Bool) {
+        let protection = encrypted ? "encrypted" : "unencrypted"
+        showBanner(
+            kind: .success,
+            message: "Copied \(protection) \(providerID.displayName) credential text for \"\(alias)\"."
+        )
+    }
+
+    public func inspectImportData(_ data: Data) throws -> CredentialBundleHeader {
+        try transferService.inspectInput(data)
+    }
+
+    public func inspectImportFile(at url: URL) throws -> CredentialBundleHeader {
+        try transferService.inspectFile(at: url)
+    }
+
+    public func previewImportData(_ data: Data, passphrase: String?) throws -> DecodedCredentialBundle {
+        try transferService.previewImport(data, passphrase: passphrase)
+    }
+
+    public func importCredentialData(
+        _ data: Data,
+        passphrase: String?,
+        aliasOverride: String?,
+        force: Bool,
+        suggestedAliasFallback: String? = nil
+    ) async throws -> ImportedCredentialResult {
+        isPerformingAction = true
+        errorMessage = nil
+        defer { isPerformingAction = false }
+
+        let result = try transferService.importCredential(
+            data,
+            passphrase: passphrase,
+            aliasOverride: aliasOverride,
+            force: force,
+            suggestedAliasFallback: suggestedAliasFallback
+        )
+        if selectedProvider == result.provider {
+            await loadProvider(result.provider, fetchQuota: true)
+        } else {
+            selectedProvider = result.provider
+        }
+        let emailDetail = result.email.map { " (\($0))" } ?? ""
+        showBanner(
+            kind: .success,
+            message: "Imported \(result.provider.displayName) profile \"\(result.alias)\"\(emailDetail)."
+        )
+        return result
     }
 
     public func dismissBanner() {

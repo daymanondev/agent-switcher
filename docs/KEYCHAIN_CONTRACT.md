@@ -175,3 +175,85 @@ Matches OpenAI Codex CLI's `~/.codex/auth.json` format verbatim:
 - **Save Active:** Snapshot `~/.gemini/oauth_creds.json` (and active email from `~/.gemini/google_accounts.json` or JWT `id_token`) into `<profilesRoot>/gemini/<alias>.json` (`0600`).
 - **Switch Profile:** Atomically write `~/.gemini/oauth_creds.json` (`0600`) without `email` extra metadata when writing standard OAuth creds (or preserving standard Google OAuth fields), and update `~/.gemini/google_accounts.json` `active` email cleanly without disturbing `agy` Keychain entries (`gemini:antigravity`).
 - **OAuth Client Discovery:** Resolve from `GEMINI_CLI_OAUTH_CLIENT_ID` / `GEMINI_CLI_OAUTH_CLIENT_SECRET`, then `~/.config/agy-switcher/gemini-oauth.json` (`0600`), then auto-extract installed-app credentials from the local `@google/gemini-cli-core` installation (`oauth2.js`). Never commit real OAuth secrets into the repository.
+
+---
+
+## 6. Portable Per-Account Export & Import Format
+
+Both **Agent Switch** (`macos/`) and the TypeScript CLI (`src/core/`, `src/cli/`) share a portable single-account credential bundle format so accounts can be exported and imported freely between macOS UI and CLI, as either a JSON file or a copy/pasteable text string.
+
+### JSON Envelope (`format: "agent-switch-credential"`, `version: 1`)
+
+Common top-level fields:
+- `format`: `"agent-switch-credential"`
+- `version`: `1`
+- `provider`: `"antigravity" | "codex" | "claude" | "gemini"`
+- `alias`: string matching `^[a-zA-Z0-9_-]+$`
+- `exportedAt`: RFC3339 / ISO-8601 UTC timestamp string
+- `encrypted`: `boolean`
+
+#### Unencrypted (`encrypted: false`)
+```json
+{
+  "format": "agent-switch-credential",
+  "version": 1,
+  "provider": "codex",
+  "alias": "work",
+  "exportedAt": "2026-12-23T07:00:00.000Z",
+  "encrypted": false,
+  "payload": {
+    "auth_mode": "chatgpt",
+    "OPENAI_API_KEY": null,
+    "tokens": { "..." : "..." },
+    "last_refresh": "2026-12-23T06:00:00.000Z"
+  }
+}
+```
+
+#### Encrypted (`encrypted: true`)
+```json
+{
+  "format": "agent-switch-credential",
+  "version": 1,
+  "provider": "codex",
+  "alias": "work",
+  "exportedAt": "2026-12-23T07:00:00.000Z",
+  "encrypted": true,
+  "kdf": {
+    "algorithm": "pbkdf2-sha256",
+    "iterations": 210000,
+    "salt": "<standard base64 of 16 random bytes>"
+  },
+  "cipher": {
+    "algorithm": "aes-256-gcm",
+    "nonce": "<standard base64 of 12 random bytes>",
+    "ciphertext": "<standard base64>",
+    "tag": "<standard base64 of 16-byte GCM authentication tag>"
+  }
+}
+```
+
+- **Key Derivation:** PBKDF2-HMAC-SHA256 over the UTF-8 passphrase bytes, default `210000` iterations, 16-byte random salt, 32-byte (256-bit) derived key.
+- **Iteration Bounds on Decode:** Implementations MUST accept `10_000 <= iterations <= 5_000_000` and reject values outside this range.
+- **Cipher:** AES-256-GCM with a 12-byte random nonce and 16-byte authentication tag.
+- **Plaintext:** UTF-8 JSON bytes of the canonical provider profile object (Sections 2–5).
+- **GCM Associated Authenticated Data (AAD):** UTF-8 bytes of `"agent-switch-credential:v1:<provider>"`, binding `provider` to the ciphertext so tampering with `provider` fails GCM authentication.
+
+### Compact Shareable Text Format (`agyswitch1:`)
+- Format: `agyswitch1:<base64url-no-padding(UTF8(compact JSON of envelope))>`
+- Decoders MUST trim surrounding whitespace and strip interior whitespace/newlines inside the base64url body before decoding (handles chat line wrapping).
+
+### Universal Import Input Support
+Importers MUST accept all three input shapes:
+1. `agyswitch1:<base64url>` shareable text.
+2. Raw JSON envelope (`format === "agent-switch-credential"`, `version === 1`).
+3. Unambiguous raw provider profile JSON fallback (for importing an existing `<alias>.json` directly):
+   - `claude`: object has `claudeAiOauth` object with non-empty string `accessToken`.
+   - `antigravity`: object has `token` object with non-empty string `access_token` and `refresh_token`.
+   - `codex`: object has `OPENAI_API_KEY`, `auth_mode`, or `tokens` object with non-empty string `access_token`.
+   - `gemini`: object has top-level non-empty string `access_token` (and none of `claudeAiOauth`, `token`, `tokens`).
+
+### File Security & Import Semantics
+- Exported files MUST be written atomically with POSIX mode `0600` (`-rw-------`).
+- Suggested export filename: `<provider>-<alias>.agyswitch.json`.
+- Importing writes ONLY to `<profilesRoot>/<provider>/<alias>.json` (`0600`) and MUST NOT modify active Keychain entries or active CLI session files.

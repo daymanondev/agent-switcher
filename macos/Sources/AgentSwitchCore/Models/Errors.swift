@@ -17,6 +17,9 @@ public enum AgentSwitchError: LocalizedError, Equatable {
     case apiError(message: String, statusCode: Int? = nil)
     case networkError(String)
     case fileIOError(String)
+    case invalidCredentialBundle(String)
+    case passphraseRequired
+    case invalidPassphrase
 
     public var errorDescription: String? {
         switch self {
@@ -52,6 +55,12 @@ public enum AgentSwitchError: LocalizedError, Equatable {
             return "Network error: \(msg)"
         case .fileIOError(let msg):
             return "File error: \(msg)"
+        case .invalidCredentialBundle(let msg):
+            return "Invalid credential bundle: \(msg)"
+        case .passphraseRequired:
+            return "This credential bundle is encrypted. Enter its passphrase to import."
+        case .invalidPassphrase:
+            return "Incorrect passphrase or corrupted credential bundle."
         }
     }
 }

@@ -53,6 +53,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
             },
             onQuit: {
                 NSApp.terminate(nil)
+            },
+            onRunModalPanel: { [weak self] body in
+                guard let self else {
+                    body()
+                    return
+                }
+                self.runWithPopoverPinned(body)
             }
         )
 
@@ -139,6 +146,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelega
 
     public func closePopover() {
         popover.performClose(nil)
+    }
+
+    /// Temporarily pins the popover so modal `NSOpenPanel` / `NSSavePanel` dialogs do not dismiss it.
+    public func runWithPopoverPinned<T>(_ body: () -> T) -> T {
+        let previousBehavior = popover.behavior
+        popover.behavior = .applicationDefined
+        defer {
+            popover.behavior = previousBehavior
+            NSApp.activate(ignoringOtherApps: true)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+        return body()
     }
 
     // NSPopoverDelegate — On-demand refresh whenever popover opens

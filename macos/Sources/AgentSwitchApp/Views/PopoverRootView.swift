@@ -4,13 +4,17 @@ import AgentSwitchCore
 private enum PopoverSheet: Identifiable {
     case saveActive
     case addAccount
+    case importProfile
     case rename(AccountProfileSummary)
+    case exportProfile(AccountProfileSummary)
 
     var id: String {
         switch self {
         case .saveActive: return "saveActive"
         case .addAccount: return "addAccount"
+        case .importProfile: return "importProfile"
         case .rename(let profile): return "rename-\(profile.id)"
+        case .exportProfile(let profile): return "export-\(profile.id)"
         }
     }
 }
@@ -19,6 +23,7 @@ public struct PopoverRootView: View {
     @ObservedObject var viewModel: SwitcherViewModel
     let onOpenSettings: () -> Void
     let onQuit: () -> Void
+    let onRunModalPanel: (@escaping () -> Void) -> Void
 
     @State private var activeSheet: PopoverSheet?
     @State private var deleteCandidate: AccountProfileSummary?
@@ -26,11 +31,13 @@ public struct PopoverRootView: View {
     public init(
         viewModel: SwitcherViewModel,
         onOpenSettings: @escaping () -> Void,
-        onQuit: @escaping () -> Void
+        onQuit: @escaping () -> Void,
+        onRunModalPanel: @escaping (@escaping () -> Void) -> Void = { $0() }
     ) {
         self.viewModel = viewModel
         self.onOpenSettings = onOpenSettings
         self.onQuit = onQuit
+        self.onRunModalPanel = onRunModalPanel
     }
 
     public var body: some View {
@@ -81,8 +88,12 @@ public struct PopoverRootView: View {
                 SaveActiveSheet(viewModel: viewModel)
             case .addAccount:
                 AddAccountSheet(viewModel: viewModel)
+            case .importProfile:
+                ImportProfileSheet(viewModel: viewModel, onRunModalPanel: onRunModalPanel)
             case .rename(let profile):
                 RenameProfileSheet(viewModel: viewModel, profile: profile)
+            case .exportProfile(let profile):
+                ExportProfileSheet(viewModel: viewModel, profile: profile, onRunModalPanel: onRunModalPanel)
             }
         }
         .confirmationDialog(
@@ -210,6 +221,9 @@ public struct PopoverRootView: View {
                                     await viewModel.switchProfile(alias: profile.alias)
                                 }
                             },
+                            onExport: {
+                                activeSheet = .exportProfile(profile)
+                            },
                             onRename: {
                                 activeSheet = .rename(profile)
                             },
@@ -247,7 +261,7 @@ public struct PopoverRootView: View {
     }
 
     private var bottomActionBar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Button {
                 Task {
                     await viewModel.switchToBest()
@@ -260,7 +274,17 @@ public struct PopoverRootView: View {
             .controlSize(.small)
             .disabled(viewModel.currentProfiles.isEmpty || viewModel.isPerformingAction || viewModel.isLoading)
 
-            Spacer()
+            Spacer(minLength: 4)
+
+            Button {
+                activeSheet = .importProfile
+            } label: {
+                Label("Import", systemImage: "square.and.arrow.down.on.square")
+                    .font(.system(size: 11.5, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(viewModel.isPerformingAction)
 
             Button {
                 activeSheet = .saveActive
@@ -363,6 +387,7 @@ private struct AccountCardView: View {
     let profile: AccountProfileSummary
     let isBusy: Bool
     let onUse: () -> Void
+    let onExport: () -> Void
     let onRename: () -> Void
     let onDelete: () -> Void
 
@@ -414,6 +439,7 @@ private struct AccountCardView: View {
                         Button("Switch to \(profile.alias)") { onUse() }
                         Divider()
                     }
+                    Button("Export Credential…") { onExport() }
                     Button("Rename…") { onRename() }
                     Button("Delete", role: .destructive) { onDelete() }
                 } label: {

@@ -12,6 +12,7 @@ export * from './client.ts';
 export * from './quota.ts';
 export * from './scorer.ts';
 export * from './profile-store.ts';
+export * from './credential-bundle.ts';
 export * from './profile.ts';
 export * from './codex.ts';
 
